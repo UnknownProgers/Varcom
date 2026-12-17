@@ -9,6 +9,87 @@ namespace Varcom.Tests;
 public sealed class CommandWaitTests
 {
 	[Fact]
+	public void CancelConsumesOnlyTheMatchingActiveToken()
+	{
+		using var fixture = new Fixture();
+		using var other = new Fixture();
+		var processor = fixture.Processor;
+		CommandSuspension first = default, second = default, foreign = default;
+		processor.Enqueue("add 1; add 2");
+		processor.Enqueue("add 3; add 4");
+		processor.Update(_ =>
+		{
+			if (fixture.Seen.Count == 1) first = Suspend(processor);
+			else second = Suspend(processor);
+		});
+		other.Processor.Enqueue("add 5; add 6");
+		other.Processor.Update(_ => foreign = Suspend(other.Processor));
+
+		Assert.False(processor.Cancel(default));
+		Assert.False(processor.Cancel(foreign));
+		Assert.True(processor.Cancel(first));
+		Assert.False(processor.Cancel(first));
+		Assert.False(processor.Resume(first));
+		Assert.True(processor.Resume(second));
+		Assert.False(processor.Cancel(second));
+		Assert.True(other.Processor.Resume(foreign));
+		Assert.Single(Collect(processor));
+		other.Processor.Update();
+		Assert.Equal(new[] { 1, 3, 4 }, fixture.Seen);
+		Assert.Equal(new[] { 5, 6 }, other.Seen);
+	}
+
+	[Fact]
+	public void CancelNextAndLastDuringUpdatePreservesBatchBoundaryEvenWhenNodesAreReused()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var tokens = new List<CommandSuspension>();
+		processor.Enqueue("add 1; add 2");
+		processor.Enqueue("add 3; add 4");
+		processor.Enqueue("add 5; add 6");
+		processor.Update(_ => tokens.Add(Suspend(processor)));
+		Assert.True(processor.Resume(tokens[1]));
+		processor.Insert("add 7");
+		processor.Update(_ =>
+		{
+			if (fixture.Seen[^1] != 7) return;
+			Assert.True(processor.Cancel(tokens[0]));
+			Assert.True(processor.Cancel(tokens[2]));
+			processor.Enqueue(new Add(8));
+			processor.Enqueue(new Add(9));
+		});
+		Assert.Equal(new[] { 1, 3, 5, 7, 4 }, fixture.Seen);
+		processor.Update();
+		Assert.Equal(new[] { 1, 3, 5, 7, 4, 8, 9 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void CancelCurrentDropsInsertedCallsEvenWhenTheCallbackThrows()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		CommandSuspension token = default;
+		using var pause = fixture.Registry.RegisterMethod(new("pause", "", []), _ =>
+		{
+			token = Suspend(processor);
+			return processor.Insert("add 1");
+		});
+		processor.Enqueue("pause; add 2");
+		processor.Enqueue(new Add(3));
+		Assert.Throws<InvalidOperationException>(() => processor.Update(result =>
+		{
+			Assert.True(result.IsSuccess);
+			Assert.True(processor.Cancel(token));
+			processor.Insert("add 4");
+			throw new InvalidOperationException("Callback failed");
+		}));
+		Assert.False(processor.Resume(token));
+		Assert.Single(Collect(processor));
+		Assert.Equal(new[] { 3 }, fixture.Seen);
+	}
+
+	[Fact]
 	public void WaitStopsBeforeNextCommandAndResumesAtRequestedUpdate()
 	{
 		using var fixture = new Fixture();

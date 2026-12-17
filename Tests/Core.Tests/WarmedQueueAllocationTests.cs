@@ -10,6 +10,38 @@ namespace Varcom.Tests;
 public sealed class WarmedQueueAllocationTests
 {
 	[Fact]
+	public void CancelReturnsRentedTokensAndPreservesPreparedCallsWithoutAllocating()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 0);
+		var calls = 0;
+		CommandSuspension token = default;
+		var tokenizer = new CommandTokenizer("add 7");
+		Assert.True(tokenizer.TryRead(out var prepared, out _));
+		using var pause = registry.RegisterMethod(new("pause", "", []), _ =>
+		{
+			processor.Insert(prepared);
+			return processor.Suspend(out token);
+		});
+		using var add = registry.RegisterMethod(Info(), args =>
+		{
+			calls += args.Get<int>(0);
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			calls = 0;
+			processor.Enqueue("pause; add 1; add 2 3");
+			processor.Update();
+			if (!processor.Cancel(token)) return false;
+			processor.Enqueue(prepared);
+			processor.Update();
+			return calls == 7;
+		});
+	}
+
+	[Fact]
 	public void ConcurrentSuspensionsReuseStorageAndRejectPreviousSignals()
 	{
 		var registry = new CommandRegistry();

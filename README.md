@@ -381,6 +381,17 @@ Resume never executes inline or later in the same Update that delivered the sign
 Even Suspend followed by Resume inside the same handler defers its continuation until the
 next Update. WaitFrames(0) is a no-op only when the current sequence has no active wait.
 
+Call `processor.Cancel(token)` on the game thread to discard the remaining calls of
+one externally suspended sequence. For example, cancel a pending script when its level
+is abandoned. The first successful `Resume` or `Cancel` consumes the token. Both return
+`false` for default, foreign or expired tokens. Frame waits have no cancellation token.
+
+Cancellation skips the remaining handlers and their completion callbacks. Cancelling
+from the current handler or its callback lets that call finish and discards the entire
+continuation, including any later `Insert` from that call. Independent `Enqueue` submissions
+keep their order. Discarding a continuation takes time proportional to its remaining
+calls and releases their rented token arrays.
+
 Results include the wait command itself, with no extra callbacks for waiting sequences.
 Callback exceptions preserve remaining work and waits; elapsed frames still count on every
 Update even if another sequence's callback throws. Scheduling is a side effect: a later

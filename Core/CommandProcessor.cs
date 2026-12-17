@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Varcom.Contracts;
 using Varcom.Parsing;
@@ -22,6 +23,8 @@ public sealed class CommandProcessor
 	private bool _updating;
 	private bool _stopSequence;
 	private CommandSequence? _currentSequence;
+	private CommandSequence? _updateBoundary;
+	private bool _cancelCurrent;
 	private ulong _frame;
 	// Tokens contain only numbers. Only the processor owns the pending continuations.
 	private static long _nextProcessorId;
@@ -169,13 +172,47 @@ public sealed class CommandProcessor
 	/// <summary>Signals one sequence. Its continuation runs on a subsequent Update, never inline.</summary>
 	public bool Resume(CommandSuspension suspension)
 	{
-		if (suspension.ProcessorId != _processorId || _suspensions == null ||
-		    !_suspensions.Remove(suspension.Generation, out var sequence))
+		if (!TryTakeSuspension(suspension, out var sequence))
 			return false;
 
 		sequence.Suspended = false;
 		sequence.ResumeFrame = _frame + 1;
 		return true;
+	}
+
+	/// <summary>Discards the suspended continuation without invoking completion callbacks for skipped calls.
+	/// Returns false for default, foreign, resumed or expired tokens.</summary>
+	public bool Cancel(CommandSuspension suspension)
+	{
+		if (!TryTakeSuspension(suspension, out var sequence))
+			return false;
+
+		if (sequence == _currentSequence)
+		{
+			// Keep the executing sequence valid until its callback finishes, including any later Insert calls.
+			_cancelCurrent = true;
+			return true;
+		}
+
+		if (sequence == _updateBoundary)
+			_updateBoundary = sequence.Previous;
+		Discard(sequence);
+		return true;
+	}
+
+	private bool TryTakeSuspension(CommandSuspension suspension, [NotNullWhen(true)] out CommandSequence? sequence)
+	{
+		sequence = null;
+		return suspension.ProcessorId == _processorId && _suspensions != null &&
+		       _suspensions.Remove(suspension.Generation, out sequence);
+	}
+
+	private void Discard(CommandSequence sequence)
+	{
+		// Typed submissions are single-call sequences. Only text or prepared calls can remain here.
+		while (sequence.Head >= 0)
+			_executionQueue.Dequeue(sequence).Release();
+		_executionQueue.Remove(sequence);
 	}
 
 	/// <summary>
@@ -188,7 +225,7 @@ public sealed class CommandProcessor
 			throw new InvalidOperationException("Reentrant Update is not supported.");
 
 		_frame++;
-		var boundary = _executionQueue.Last;
+		_updateBoundary = _executionQueue.Last;
 		var sequence = _executionQueue.First;
 		_executionQueue.ResetInsertion();
 		_updating = true;
@@ -197,8 +234,6 @@ public sealed class CommandProcessor
 		{
 			while (sequence != null)
 			{
-				var last = sequence == boundary;
-				var next = sequence.Next;
 				if (!sequence.Suspended && sequence.ResumeFrame <= _frame && sequence.WaitUntilFrame <= _frame)
 				{
 					_currentSequence = sequence;
@@ -210,19 +245,18 @@ public sealed class CommandProcessor
 						var result = Execute(invocation);
 						onCompleted?.Invoke(result);
 					}
-
-					EndSequence();
 				}
 
-				if (last)
-					break;
-
+				// A handler may have cancelled the next sequence or the original batch boundary.
+				var next = sequence == _updateBoundary ? null : sequence.Next;
+				if (_currentSequence != null) EndSequence();
 				sequence = next;
 			}
 		}
 		finally
 		{
 			EndSequence();
+			_updateBoundary = null;
 			_executionQueue.ResetInsertion();
 			_updating = false;
 		}
@@ -232,7 +266,13 @@ public sealed class CommandProcessor
 	{
 		var sequence = _currentSequence;
 		_currentSequence = null;
-		if (sequence != null && sequence.Head < 0)
+		if (sequence == null) return;
+		if (_cancelCurrent)
+		{
+			_cancelCurrent = false;
+			Discard(sequence);
+		}
+		else if (sequence.Head < 0)
 		{
 			// A trailing suspension has no continuation, even if the callback threw.
 			if (sequence.Suspended) _suspensions!.Remove(sequence.Generation);
