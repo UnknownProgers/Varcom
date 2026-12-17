@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Varcom.Contracts;
@@ -280,12 +281,28 @@ public sealed class CommandProcessor
 		return UpdateCore(maxCommands, onCompleted);
 	}
 
-	private int UpdateCore(int maxCommands, Action<CommandResult>? onCompleted)
+	/// <summary>Advances one frame with a positive soft time budget. Checks elapsed time after
+	/// each attempted call and its callback. Returns the number of attempted calls.</summary>
+	public int UpdateLimited(TimeSpan timeBudget, Action<CommandResult>? onCompleted = null) =>
+		UpdateLimited(int.MaxValue, timeBudget, onCompleted);
+
+	/// <summary>Advances one frame until either positive limit is reached. A running command
+	/// and its callback always finish before the time check.</summary>
+	public int UpdateLimited(int maxCommands, TimeSpan timeBudget, Action<CommandResult>? onCompleted = null)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCommands);
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeBudget, TimeSpan.Zero);
+		return UpdateCore(maxCommands, onCompleted, timeBudget);
+	}
+
+	private int UpdateCore(int maxCommands, Action<CommandResult>? onCompleted, TimeSpan timeBudget = default)
 	{
 		if (_updating)
 			throw new InvalidOperationException("Reentrant Update is not supported.");
 
-		var remaining = maxCommands;
+		var timed = timeBudget > TimeSpan.Zero;
+		var start = timed ? Stopwatch.GetTimestamp() : 0;
+		var attempted = 0;
 		_frame++;
 		_updateBoundary = _executionQueue.Last;
 		var sequence = _executionQueue.First;
@@ -306,12 +323,14 @@ public sealed class CommandProcessor
 						sequence.InsertionTail = -1;
 						var result = Execute(invocation);
 						onCompleted?.Invoke(result);
-						if (maxCommands != 0 && --remaining == 0)
+						if (maxCommands == 0) continue;
+						attempted++;
+						if (attempted == maxCommands || (timed && Stopwatch.GetElapsedTime(start) >= timeBudget))
 						{
 							// Yield only between calls. EndSequence in finally handles completion or cancellation.
 							if (sequence.Head >= 0 && !_cancelCurrent)
 								_executionQueue.MoveToEnd(sequence);
-							return maxCommands;
+							return attempted;
 						}
 					}
 				}
@@ -322,7 +341,7 @@ public sealed class CommandProcessor
 				sequence = next;
 			}
 
-			return maxCommands - remaining;
+			return attempted;
 		}
 		finally
 		{

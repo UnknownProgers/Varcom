@@ -303,13 +303,26 @@ itself can keep that call running indefinitely. Use `UpdateLimited` in the game
 loop to bound the number of commands attempted per frame.
 
 ```csharp
+// Choose one update per processor per frame.
 int executed = processor.UpdateLimited(maxCommands: 100);
+// Alternatively, use a soft time budget or combine both limits.
+// int executed = processor.UpdateLimited(timeBudget: TimeSpan.FromMilliseconds(6));
+// int executed = processor.UpdateLimited(maxCommands: 100, timeBudget: TimeSpan.FromMilliseconds(6));
 ```
 
-The limit must be positive. Each attempted call counts once, including failures and
+Each supplied limit must be positive. Each attempted call counts once, including failures and
 commands inserted during execution. Skipping a waiting sequence costs no commands.
 The method returns the number attempted. Use `GetQueueStats()` to check for remaining
 work. The limit cannot interrupt a slow handler or callback and does not bound elapsed time.
+
+Timed updates measure elapsed time from the start of the update with `Stopwatch` and
+check the budget after each command and its completion callback. The first ready call
+can always run. A single slow call can exceed the budget. With both limits the first
+one reached ends the update. Waiting sequences still require scanning, even in a frame
+with no ready calls. Untimed updates skip timer reads.
+
+Use a count limit for reproducible replay. Time budgets depend on machine speed and load.
+Budgets apply independently to each processor, even when they share a registry.
 
 When the limit is reached, the unfinished sequence moves to the back of the queue.
 This lets other sequences progress even when a script keeps inserting itself.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Varcom.Contracts;
 using Xunit;
 using static Varcom.Tests.TestCommands;
@@ -8,6 +9,77 @@ namespace Varcom.Tests;
 
 public sealed class CommandWaitTests
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void TimeBudgetIncludesHandlerAndCallbackAndYieldsToOtherSequences(bool spendInCallback)
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var budget = TimeSpan.FromMilliseconds(1);
+		var completed = 0;
+		void SpendBudget()
+		{
+			// Cross the deadline without assuming a particular machine speed.
+			var start = Stopwatch.GetTimestamp();
+			while (Stopwatch.GetElapsedTime(start) < budget) System.Threading.Thread.SpinWait(32);
+		}
+
+		using var slow = fixture.Registry.RegisterMethod(new("slow", "", []), _ =>
+		{
+			if (!spendInCallback) SpendBudget();
+			return CommandResult.Ok();
+		});
+		void OnResult(CommandResult result)
+		{
+			Assert.True(result.IsSuccess);
+			completed++;
+			if (spendInCallback) SpendBudget();
+		}
+
+		processor.Enqueue("slow; add 2");
+		processor.Enqueue(new Add(1));
+		var attempts = spendInCallback
+			? processor.UpdateLimited(10, budget, OnResult)
+			: processor.UpdateLimited(budget, OnResult);
+		Assert.Equal(1, attempts);
+		Assert.Equal(1, completed);
+		Assert.Empty(fixture.Seen);
+		Assert.Equal(2, processor.GetQueueStats().PendingCommands);
+		processor.Update();
+		Assert.Equal(new[] { 1, 2 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void CombinedBudgetHonorsCountAndKeepsSharedRegistryProcessorsIndependent()
+	{
+		using var fixture = new Fixture();
+		var scripts = fixture.Processor;
+		var gameplay = new CommandProcessor(fixture.Registry);
+		scripts.Enqueue("missing; add 2; add 3");
+		gameplay.Enqueue(new Add(1));
+		Assert.Equal(1, scripts.UpdateLimited(maxCommands: 1, timeBudget: TimeSpan.MaxValue));
+		gameplay.Update();
+		Assert.Equal(new[] { 1 }, fixture.Seen);
+		Assert.Equal(2, scripts.UpdateLimited(timeBudget: TimeSpan.MaxValue));
+		Assert.Equal(new[] { 1, 2, 3 }, fixture.Seen);
+		Assert.Equal(0, scripts.UpdateLimited(TimeSpan.FromTicks(1)));
+	}
+
+	[Fact]
+	public void InvalidBudgetsDoNotAdvanceFrameWaits()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		processor.Enqueue("wait 2; add 1");
+		Assert.Equal(1, processor.UpdateLimited(TimeSpan.MaxValue));
+		Assert.Throws<ArgumentOutOfRangeException>("timeBudget", () => processor.UpdateLimited(TimeSpan.Zero));
+		Assert.Throws<ArgumentOutOfRangeException>("timeBudget", () => processor.UpdateLimited(1, TimeSpan.FromTicks(-1)));
+		Assert.Throws<ArgumentOutOfRangeException>("maxCommands", () => processor.UpdateLimited(0, TimeSpan.MaxValue));
+		Assert.Equal(0, processor.UpdateLimited(2, TimeSpan.MaxValue));
+		Assert.Equal(1, processor.UpdateLimited(TimeSpan.MaxValue));
+	}
+
 	[Fact]
 	public void LimitedUpdateYieldsASelfInsertingScriptToOtherSequences()
 	{

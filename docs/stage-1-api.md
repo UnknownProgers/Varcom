@@ -252,7 +252,8 @@ Get<T> reads the parsed value or the registered default. The processor clears th
 slots even when validation fails or a delegate throws. Reflection is limited to setup
 for manually declared enum parameter metadata. WaitFrames and external suspension pause
 one sequence. Update drains ready work without a limit. UpdateLimited accepts a positive
-command limit and moves the unfinished sequence to the back when the limit is reached.
+command limit, a positive TimeSpan or both. It checks elapsed time after each call and
+callback and moves the unfinished sequence to the back when either limit is reached.
 
 ## Test organization
 

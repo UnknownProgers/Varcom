@@ -40,6 +40,10 @@ do not run tests or builds concurrently with timing measurements.
 
 Pipeline timings are **per batch**. Divide by BatchSize for an average per command,
 including its share of Update. Individual submissions create independent sequences.
+Compare TypedSmall with TypedCountBudget, TypedTimeBudget and TypedCombinedBudget
+at the same batch size. The count limit equals the batch size and the time budget
+is TimeSpan.MaxValue so each method executes identical work. The combined case
+skips the final clock read when it reaches the count limit.
 The prepared batch repeats one immutable invocation. Insert runs outside Update with
 an empty queue. Preparation of input strings and tokenized calls is outside the measurement.
 

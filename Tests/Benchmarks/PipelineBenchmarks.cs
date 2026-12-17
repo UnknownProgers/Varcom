@@ -46,6 +46,9 @@ public class PipelineBenchmarks
 			throw new InvalidOperationException("Unexpected payload size.");
 
 		Check(TypedSmall, _small.Sum);
+		Check(TypedCountBudget, _small.Sum);
+		Check(TypedTimeBudget, _small.Sum);
+		Check(TypedCombinedBudget, _small.Sum);
 		Check(TypedLarge, _large.Sum);
 		Check(Typed128, _payload128.Sum);
 		Check(TextIndividual, _small.Sum);
@@ -67,6 +70,30 @@ public class PipelineBenchmarks
 	{
 		for (var i = 0; i < BatchSize; i++) _processor.Enqueue(in _smallCommand);
 		_processor.Update();
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long TypedCountBudget()
+	{
+		for (var i = 0; i < BatchSize; i++) _processor.Enqueue(in _smallCommand);
+		_processor.UpdateLimited(BatchSize);
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long TypedTimeBudget()
+	{
+		for (var i = 0; i < BatchSize; i++) _processor.Enqueue(in _smallCommand);
+		_processor.UpdateLimited(TimeSpan.MaxValue);
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long TypedCombinedBudget()
+	{
+		for (var i = 0; i < BatchSize; i++) _processor.Enqueue(in _smallCommand);
+		_processor.UpdateLimited(BatchSize, TimeSpan.MaxValue);
 		return _small.Sum;
 	}
 
