@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Numerics;
 using Varcom.Contracts;
 
 namespace Varcom.Parsing;
@@ -11,12 +12,29 @@ internal sealed class ArgumentBuffer
 {
 	private char[] _characters = new char[128];
 	private ulong _generation;
-	private CommandInvocation _invocation;
+	private CommandValue[] _values = Array.Empty<CommandValue>();
 	private ArgumentParser? _parser;
 
-	internal TResult Invoke<TResult>(CommandInvocation invocation, ArgumentParser parser, Func<CommandArguments, TResult> callback)
+	internal int SuppliedCount { get; private set; }
+
+	internal CommandValue[] Prepare(int count)
 	{
-		_invocation = invocation;
+		if (_values.Length < count)
+			_values = new CommandValue[BitOperations.RoundUpToPowerOf2((uint)count)];
+
+		SuppliedCount = count;
+		return _values;
+	}
+
+	internal void ClearValues()
+	{
+		if (SuppliedCount == 0) return;
+		Array.Clear(_values, 0, SuppliedCount);
+		SuppliedCount = 0;
+	}
+
+	internal TResult Invoke<TResult>(ArgumentParser parser, Func<CommandArguments, TResult> callback)
+	{
 		_parser = parser;
 		try
 		{
@@ -25,7 +43,6 @@ internal sealed class ArgumentBuffer
 		finally
 		{
 			_generation = unchecked(_generation + 1);
-			_invocation = default;
 			_parser = null;
 		}
 	}
@@ -33,11 +50,14 @@ internal sealed class ArgumentBuffer
 	internal int Count(ulong generation)
 	{
 		ActiveParser(generation);
-		return _invocation.ArgumentCount;
+		return SuppliedCount;
 	}
 
 	internal T Get<T>(ulong generation, int index) where T : struct =>
-		ActiveParser(generation).Get<T>(_invocation, this, index);
+		Get<T>(ActiveParser(generation), index);
+
+	internal T Get<T>(ArgumentParser parser, int index) where T : struct =>
+		(uint)index < (uint)SuppliedCount ? _values[index].Get<T>() : parser.GetDefault<T>(index);
 
 	private ArgumentParser ActiveParser(ulong generation) =>
 		generation == _generation && _parser != null

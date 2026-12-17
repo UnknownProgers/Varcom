@@ -471,6 +471,7 @@ prebuilt input strings, cached delegates and allocation-free handlers and callba
 | Execution queue and sequence storage | Peak simultaneous calls and independent sequences, including suspended tails and nested insertions |
 | Typed queues | Each concrete command type and its largest pending batch |
 | String preparation and token pool | Largest script, tokens per call and peak simultaneous rentals for each power-of-two array size |
+| Parsed argument values | Largest number of explicitly supplied arguments in a single valid text or prepared call during `Update` |
 | Decoding scratch space | Longest quoted name or argument that needs decoding for lookup or conversion |
 
 `initialCapacity` (default 128) sizes the execution, staging and per-type queues.

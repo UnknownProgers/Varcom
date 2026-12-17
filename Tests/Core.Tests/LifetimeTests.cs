@@ -12,13 +12,17 @@ public sealed class LifetimeTests
 	[InlineData("echo value", CommandErrorCode.None)]
 	[InlineData("echo value; broken \"", CommandErrorCode.InvalidSyntax)]
 	[InlineData("fail value", CommandErrorCode.ExceptionThrown)]
-	public void ReturnedTokenArraysDoNotKeepSourceTextAlive(string script, CommandErrorCode expected)
+	[InlineData("pair value bad", CommandErrorCode.InvalidArguments)]
+	[InlineData("pair value", CommandErrorCode.InvalidArguments)]
+	public void ProcessorBuffersDoNotKeepSourceTextAlive(string script, CommandErrorCode expected)
 	{
 		var registry = new CommandRegistry();
 		var processor = new CommandProcessor(registry);
 		CommandParameter[] parameters = [new("text", typeof(CmdString))];
 		using var echo = registry.RegisterMethod(new("echo", "", parameters), a => CommandResult.Ok(a.Get<CmdString>(0)));
 		using var fail = registry.RegisterMethod(new("fail", "", parameters), _ => throw new InvalidOperationException());
+		using var pair = registry.RegisterMethod(new("pair", "", [.. parameters, new("number", typeof(int))]),
+			_ => CommandResult.Ok());
 
 		var source = SubmitTemporaryText(processor, script, expected);
 		GC.Collect();

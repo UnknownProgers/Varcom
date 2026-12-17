@@ -119,6 +119,35 @@ public sealed class WarmedQueueAllocationTests
 	}
 
 	[Fact]
+	public void WideCallsReuseParsedValuesAcrossErrorsAndShorterCalls()
+	{
+		const int width = 32;
+		var parameters = new CommandParameter[width];
+		for (var i = 0; i < width; i++)
+			parameters[i] = new($"n{i}", typeof(int), true, 1);
+		var prefix = "sum" + string.Concat(System.Linq.Enumerable.Repeat(" 2", width - 1));
+		var script = $"{prefix} 3; {prefix} bad; sum 4";
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		var total = 0;
+		using var registration = registry.RegisterMethod(new("sum", "", parameters), args =>
+		{
+			for (var i = 0; i < width; i++)
+				total += args.Get<int>(i);
+			total += args.Get<int>(width - 1);
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			total = 0;
+			processor.Enqueue(script);
+			processor.Update();
+			return total == (31 * 2 + 3 + 3) + (4 + 31 + 1);
+		});
+	}
+
+	[Fact]
 	public void PreparedAndTypedCommandsReuseGrownBuffersTogether()
 	{
 		var registry = new CommandRegistry();

@@ -20,11 +20,11 @@ internal sealed class VariableCommandBinding<T>(
 
 	public CommandResult Read() => IsActive ? CommandResult.Ok(CommandValue.From(_getter!())) : Unavailable();
 
-	protected override CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer)
+	protected override CommandResult ExecuteCore(ArgumentBuffer buffer)
 	{
-		return invocation.ArgumentCount == 0
+		return buffer.SuppliedCount == 0
 			? Read()
-			: _setter!(Arguments.Get<T>(invocation, buffer, 0));
+			: _setter!(buffer.Get<T>(Arguments, 0));
 	}
 
 	protected override void Release()

@@ -9,22 +9,24 @@ namespace Varcom;
 
 internal sealed class ArgumentParser
 {
-	private readonly IReadOnlyList<CommandParameter> _parameters;
+	private readonly int _requiredCount;
 	private readonly ValueParser[] _parsers;
 	private readonly CommandValue[] _defaults;
 	private readonly CommandError[] _missingErrors;
 	private readonly CommandError[] _invalidErrors;
-	internal int Count => _parsers.Length;
+	private int Count => _parsers.Length;
+	internal bool AcceptsEmpty => _requiredCount == 0;
 
 	internal ArgumentParser(IReadOnlyList<CommandParameter> parameters)
 	{
-		_parameters = parameters;
 		_parsers = new ValueParser[parameters.Count];
 		_defaults = new CommandValue[parameters.Count];
 		_missingErrors = new CommandError[parameters.Count];
 		_invalidErrors = new CommandError[parameters.Count];
 		for (var i = 0; i < parameters.Count; i++)
 		{
+			// Registration guarantees that all required parameters come first.
+			if (!parameters[i].IsOptional) _requiredCount++;
 			_parsers[i] = parameters[i].Parser ?? ValueParser.Create(parameters[i].ValueType);
 			_defaults[i] = _parsers[i].Default(parameters[i].DefaultValue);
 			_missingErrors[i] = new(CommandErrorCode.InvalidArguments, $"Missing argument '{parameters[i].Name}'.", parameters[i].Name);
@@ -40,36 +42,25 @@ internal sealed class ArgumentParser
 		|| type == typeof(double)
 		|| type.IsEnum;
 
-	internal T Get<T>(CommandInvocation invocation, ArgumentBuffer buffer, int index) where T : struct
+	internal T GetDefault<T>(int index) where T : struct
 	{
 		if ((uint)index >= (uint)Count)
 			throw new ArgumentOutOfRangeException(nameof(index));
 
-		if (index >= invocation.ArgumentCount)
-			return _defaults[index].Get<T>();
-
-		if (!TryParse(index, invocation.GetArgument(index), buffer, out var value))
-			throw new InvalidOperationException("Invalid argument value.");
-
-		return value.Get<T>();
+		return _defaults[index].Get<T>();
 	}
 
-	internal bool TryParse(int index, CmdString token, ArgumentBuffer buffer, out CommandValue value) =>
-		_parsers[index].TryParse(token, buffer, out value);
-
-	internal CommandError InvalidArgument(int index) => _invalidErrors[index];
-
-	internal CommandError CompleteValidation(int count, CommandError argumentError)
+	internal CommandError Parse(CommandInvocation invocation, ArgumentBuffer buffer)
 	{
 		// Preserve the diagnostic priority: excess arguments, conversion errors, missing arguments.
+		var count = invocation.ArgumentCount;
 		if (count > Count) return new(CommandErrorCode.InvalidArguments, "Too many arguments.");
-		if (argumentError.Code != CommandErrorCode.None)
-			return argumentError;
 
-		for (var i = count; i < Count; i++)
-			if (!_parameters[i].IsOptional)
-				return _missingErrors[i];
+		var values = buffer.Prepare(count);
+		for (var i = 0; i < count; i++)
+			if (!_parsers[i].TryParse(invocation.GetArgument(i), buffer, out values[i]))
+				return _invalidErrors[i];
 
-		return default;
+		return count < _requiredCount ? _missingErrors[count] : default;
 	}
 }

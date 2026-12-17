@@ -244,8 +244,10 @@ still cannot redirect its in-flight invocation to another handler.
 Insertion links nodes before pending work without shifting entries. A batch boundary keeps
 Enqueue calls made by handlers on the next Update. Multiple inserts preserve call order;
 nested exec handlers insert before their caller's remainder. Callback failures preserve work.
-Bindings have no reference to processor queues. Numeric parsing remains at validation and
-argument access, but tokenization occurs only at acceptance. Reflection is limited to setup
+Bindings have no reference to processor queues. Text is tokenized at acceptance. During
+Update, validation parses each supplied argument once into a reusable processor buffer.
+Get<T> reads the parsed value or the registered default. The processor clears the used
+slots even when validation fails or a delegate throws. Reflection is limited to setup
 for manually declared enum parameter metadata. WaitFrames and external suspension pause the entire queue; no per-update budget is introduced.
 
 ## Test organization

@@ -17,9 +17,9 @@ internal sealed class TypedCommandBinding<TCommand>(
 
 	internal CommandResult Handle(in TCommand command) => IsActive ? _handler!.Handle(in command) : Unavailable();
 
-	protected override CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer)
+	protected override CommandResult ExecuteCore(ArgumentBuffer buffer)
 	{
-		var command = buffer.Invoke(invocation, Arguments, _factory!);
+		var command = buffer.Invoke(Arguments, _factory!);
 		return Handle(in command);
 	}
 

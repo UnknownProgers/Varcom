@@ -40,7 +40,6 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 
 	internal override bool TryParse(CmdString token, ArgumentBuffer buffer, out CommandValue value)
 	{
-		value = default;
 		if (typeof(T) == typeof(CmdString))
 		{
 			value = token;
@@ -91,6 +90,7 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 			}
 		}
 
+		value = default;
 		return false;
 	}
 }

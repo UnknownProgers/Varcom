@@ -10,8 +10,8 @@ internal sealed class MethodCommandBinding(CommandInfo info, Func<CommandArgumen
 {
 	private Func<CommandArguments, CommandResult>? _invoke = invoke;
 
-	protected override CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer) =>
-		buffer.Invoke(invocation, Arguments, _invoke!);
+	protected override CommandResult ExecuteCore(ArgumentBuffer buffer) =>
+		buffer.Invoke(Arguments, _invoke!);
 
 	protected override void Release() => _invoke = null;
 }

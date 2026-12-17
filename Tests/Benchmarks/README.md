@@ -47,9 +47,9 @@ or thread safety. Results are machine/runtime-specific; ShortRun has limited sta
 precision. Inspect Mean, Error and StdDev, not just ratios. MemoryDiagnoser complements
 the exact GC-allocation regression checks in Core.Tests.
 
-A command is constructed during Update; its scalar values are validated when enqueued
-and parsed again during execution. The explicit/default argument comparison measures the
-combined input-handling cost, not the second parse in isolation.
+Enqueue tokenizes text. During Update the processor resolves the current binding and
+parses each supplied argument once. The explicit/default comparison includes tokenization,
+conversion, access to parsed values or defaults, and buffer cleanup.
 
 BenchmarkDotNet references:
 [Running benchmarks](https://benchmarkdotnet.org/articles/guides/how-to-run.html),

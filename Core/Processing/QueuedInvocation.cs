@@ -37,21 +37,24 @@ internal readonly struct QueuedInvocation
 			return CommandResult.Fail(CommandErrorCode.UnknownCommand, "Unknown command.");
 
 		var count = _text.ArgumentCount;
+		if (count == 0 && binding.Arguments.AcceptsEmpty)
+			return binding.Execute(buffer);
+
 		if (binding is IVariableBinding variable && variable.VariableInfo.IsReadOnly && count != 0)
 			return CommandResult.Fail(variable.ReadOnlyError);
 
-		CommandError argumentError = default;
-		for (var i = 0; i < count && i < binding.Arguments.Count; i++)
-			if (!binding.Arguments.TryParse(i, _text.GetArgument(i), buffer, out _))
-			{
-				argumentError = binding.Arguments.InvalidArgument(i);
-				break;
-			}
-
-		var error = binding.Arguments.CompleteValidation(count, argumentError);
-		return error.Code != CommandErrorCode.None
-			? CommandResult.Fail(error)
-			: binding.Execute(_text, buffer);
+		try
+		{
+			var error = binding.Arguments.Parse(_text, buffer);
+			return error.Code != CommandErrorCode.None
+				? CommandResult.Fail(error)
+				: binding.Execute(buffer);
+		}
+		finally
+		{
+			// A partial parse or a throwing delegate can also leave text references behind.
+			buffer.ClearValues();
+		}
 	}
 
 	internal void Release() => _tokenOwner?.Return(_text);

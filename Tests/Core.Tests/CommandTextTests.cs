@@ -81,6 +81,39 @@ public sealed class CommandTextTests
 	}
 
 	[Fact]
+	public void RepeatedReadsUseCurrentArgumentsAndDefaultsAfterAFailedCall()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		var calls = new List<(int Count, int Number, Mode Mode, string Text)>();
+		using var registration = registry.RegisterMethod(new("mix", "", [
+			new("number", typeof(int)), new("mode", typeof(Mode), true, Mode.One),
+			new("text", typeof(CmdString), true, new CmdString("fallback"))
+		]), args =>
+		{
+			var text = args.Get<CmdString>(2);
+			var number = args.Get<int>(0);
+			var mode = args.Get<Mode>(1);
+			Assert.Equal(mode, args.Get<Mode>(1));
+			Assert.Equal(number, args.Get<int>(0));
+			Assert.Equal(text, args.Get<CmdString>(2));
+			Assert.Throws<InvalidOperationException>(() => args.Get<int>(1));
+			Assert.Throws<ArgumentOutOfRangeException>(() => args.Get<int>(-1));
+			Assert.Throws<ArgumentOutOfRangeException>(() => args.Get<int>(3));
+			calls.Add((args.Count, number, mode, text.ToString()));
+			return CommandResult.Ok();
+		});
+
+		processor.Enqueue("mix 1\"2\" Two \"hello there\"; mix 5 bad; mix 7");
+		var results = Collect(processor);
+		Assert.Equal(3, results.Count);
+		Assert.True(results[0].IsSuccess, results[0].Error.Message);
+		Assert.Equal(CommandErrorCode.InvalidArguments, results[1].Error.Code);
+		Assert.True(results[2].IsSuccess, results[2].Error.Message);
+		Assert.Equal(new[] { (3, 12, Mode.Two, "hello there"), (1, 7, Mode.One, "fallback") }, calls);
+	}
+
+	[Fact]
 	public void Enqueue_ValidatesArgumentsAndAppliesOptionalDefaults()
 	{
 		var registry = new CommandRegistry();
