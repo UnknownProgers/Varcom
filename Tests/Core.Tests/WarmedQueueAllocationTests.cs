@@ -10,6 +10,25 @@ namespace Varcom.Tests;
 public sealed class WarmedQueueAllocationTests
 {
 	[Fact]
+	public void QueueStatsDoNotAllocateOrChangePendingWork()
+	{
+		var processor = new CommandProcessor(new CommandRegistry(), initialCapacity: 0);
+		var tokenizer = new CommandTokenizer("ping");
+		Assert.True(tokenizer.TryRead(out var call, out _));
+		CommandInvocation[] batch = [call, call, call];
+		CheckWarmedLoop(() =>
+		{
+			processor.Enqueue(batch);
+			processor.Insert(batch);
+			processor.Enqueue(new Add(1));
+			var stats = processor.GetQueueStats();
+			var valid = stats == new CommandQueueStats(7, 3, 0, 0) && processor.GetQueueStats() == stats;
+			processor.ClearPending();
+			return valid && processor.GetQueueStats() == default;
+		});
+	}
+
+	[Fact]
 	public void ClearPendingReusesTextPreparedAndTypedStorage()
 	{
 		var registry = new CommandRegistry();

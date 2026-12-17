@@ -403,6 +403,27 @@ Only work pending at the moment of clearing is discarded. Subsequent `Insert` ca
 can run in the current update and subsequent `Enqueue` calls wait until the next one.
 Use `Cancel(token)` when independent sequences must survive.
 
+### Inspecting pending work
+
+Call `processor.GetQueueStats()` on the game thread to take a value snapshot,
+for example for a debug overlay after `Update`. It visits each live sequence once
+and allocates no managed memory. Reuse the snapshot when displaying several counters.
+
+| Counter | Meaning |
+|---|---|
+| `PendingCommands` | All queued calls, including inserted calls and waiting continuations |
+| `PendingSequences` | Sequences with at least one pending call |
+| `SuspendedSequences` | Sequences awaiting an external signal |
+| `DelayedSequences` | Sequences waiting for a future frame after `WaitFrames` or `Resume` |
+| `WaitingSequences` | Sum of suspended and delayed sequences |
+
+For example, after a script suspends with two calls left, it contributes two pending
+commands and one suspended sequence. A successful `Resume` moves that sequence to
+`DelayedSequences` until the next update. A trailing wait with no remaining calls
+contributes nothing. Counts exclude the executing call and cancelled work, even inside
+a completion callback. A new `Enqueue` during Update counts as pending immediately,
+but the batch boundary alone does not count as a wait.
+
 Results include the wait command itself, with no extra callbacks for waiting sequences.
 Callback exceptions preserve remaining work and waits; elapsed frames still count on every
 Update even if another sequence's callback throws. Scheduling is a side effect: a later

@@ -56,6 +56,7 @@ internal sealed class ExecutionQueue(int capacity)
 	internal void Enqueue(CommandSequence sequence, QueuedInvocation invocation)
 	{
 		var index = Allocate(invocation);
+		sequence.PendingCount++;
 		if (sequence.Tail < 0)
 			sequence.Head = index;
 		else
@@ -66,6 +67,7 @@ internal sealed class ExecutionQueue(int capacity)
 	internal void Insert(CommandSequence sequence, QueuedInvocation invocation)
 	{
 		var index = Allocate(invocation);
+		sequence.PendingCount++;
 		if (sequence.InsertionTail < 0)
 		{
 			_nodes[index].Next = sequence.Head;
@@ -90,6 +92,7 @@ internal sealed class ExecutionQueue(int capacity)
 		var index = sequence.Head;
 		var invocation = _nodes[index].Invocation;
 		sequence.Head = _nodes[index].Next;
+		sequence.PendingCount--;
 
 		if (sequence.Head < 0)
 			sequence.Tail = -1;

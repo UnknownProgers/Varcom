@@ -9,6 +9,70 @@ namespace Varcom.Tests;
 public sealed class CommandWaitTests
 {
 	[Fact]
+	public void QueueStatsDistinguishExternalSignalsFromFrameDelays()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var tokens = new List<CommandSuspension>();
+		using var pause = fixture.Registry.RegisterMethod(new("pause", "", []), _ =>
+		{
+			tokens.Add(Suspend(processor));
+			return CommandResult.Ok();
+		});
+		processor.Enqueue("wait 2; add 1; add 2");
+		processor.Enqueue("pause; add 3");
+		processor.Enqueue("pause; add 4");
+		processor.Enqueue(new Add(5));
+		var initial = processor.GetQueueStats();
+		Assert.Equal(new CommandQueueStats(8, 4, 0, 0), initial);
+		processor.Update();
+		var waiting = processor.GetQueueStats();
+		Assert.Equal(new CommandQueueStats(4, 3, 2, 1), waiting);
+		Assert.Equal(3, waiting.WaitingSequences);
+		Assert.True(processor.Resume(tokens[0]));
+		Assert.Equal(new CommandQueueStats(4, 3, 1, 2), processor.GetQueueStats());
+		Assert.True(processor.Cancel(tokens[1]));
+		Assert.Equal(new CommandQueueStats(3, 2, 0, 2), processor.GetQueueStats());
+		processor.Update();
+		Assert.Equal(new CommandQueueStats(2, 1, 0, 1), processor.GetQueueStats());
+		processor.Update();
+		Assert.Equal(default, processor.GetQueueStats());
+		Assert.Equal(8, initial.PendingCommands);
+	}
+
+	[Fact]
+	public void QueueStatsExcludeCurrentAndCancelledCallsInsideCallbacks()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		processor.Enqueue("add 1");
+		processor.Update(_ =>
+		{
+			var token = Suspend(processor);
+			Assert.Equal(default, processor.GetQueueStats());
+			processor.Insert("add 2; add 3");
+			Assert.Equal(new CommandQueueStats(2, 1, 1, 0), processor.GetQueueStats());
+			Assert.True(processor.Cancel(token));
+			Assert.Equal(default, processor.GetQueueStats());
+		});
+		processor.Enqueue("add 4; add 5");
+		Assert.Throws<InvalidOperationException>(() => processor.Update(_ =>
+		{
+			Assert.Equal(new CommandQueueStats(1, 1, 0, 0), processor.GetQueueStats());
+			Assert.True(processor.Resume(Suspend(processor)));
+			Assert.Equal(new CommandQueueStats(1, 1, 0, 1), processor.GetQueueStats());
+			throw new InvalidOperationException("Callback failed");
+		}));
+		Assert.Equal(new CommandQueueStats(1, 1, 0, 1), processor.GetQueueStats());
+		processor.ClearPending();
+		Assert.Equal(default, processor.GetQueueStats());
+		processor.Enqueue(new Add(6));
+		Assert.Equal(new CommandQueueStats(1, 1, 0, 0), processor.GetQueueStats());
+		processor.Update();
+		Assert.Equal(new[] { 1, 4, 6 }, fixture.Seen);
+	}
+
+	[Fact]
 	public void ClearPendingDropsWaitsAndQueuedCallsAndKeepsTheProcessorReusable()
 	{
 		using var fixture = new Fixture();

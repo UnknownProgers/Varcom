@@ -54,6 +54,28 @@ public sealed class CommandProcessor
 		_initialTypedCapacity = initialTypedCapacity;
 	}
 
+	/// <summary>Counts pending work without allocating. Visits each live sequence once.</summary>
+	public CommandQueueStats GetQueueStats()
+	{
+		var commands = 0;
+		var sequences = 0;
+		var suspended = 0;
+		var delayed = 0;
+		for (var sequence = _executionQueue.First; sequence != null; sequence = sequence.Next)
+		{
+			// Cancellation of the current sequence defers physical removal until its callback finishes.
+			if (sequence.PendingCount == 0 || (_cancelCurrent && sequence == _currentSequence))
+				continue;
+
+			commands += sequence.PendingCount;
+			sequences++;
+			if (sequence.Suspended) suspended++;
+			else if (sequence.WaitUntilFrame > _frame || sequence.ResumeFrame > _frame) delayed++;
+		}
+
+		return new CommandQueueStats(commands, sequences, suspended, delayed);
+	}
+
 	/// <summary>Extends the current sequence, or creates an independent sequence before pending work outside Update.</summary>
 	public void Insert(CommandInvocation command)
 	{
