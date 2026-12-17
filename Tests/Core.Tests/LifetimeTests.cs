@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Varcom.Contracts;
 using Xunit;
 using static Varcom.Tests.TestCommands;
@@ -7,6 +8,38 @@ namespace Varcom.Tests;
 
 public sealed class LifetimeTests
 {
+	[Theory]
+	[InlineData("echo value", CommandErrorCode.None)]
+	[InlineData("echo value; broken \"", CommandErrorCode.InvalidSyntax)]
+	[InlineData("fail value", CommandErrorCode.ExceptionThrown)]
+	public void ReturnedTokenArraysDoNotKeepSourceTextAlive(string script, CommandErrorCode expected)
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		CommandParameter[] parameters = [new("text", typeof(CmdString))];
+		using var echo = registry.RegisterMethod(new("echo", "", parameters), a => CommandResult.Ok(a.Get<CmdString>(0)));
+		using var fail = registry.RegisterMethod(new("fail", "", parameters), _ => throw new InvalidOperationException());
+
+		var source = SubmitTemporaryText(processor, script, expected);
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
+		Assert.False(source.IsAlive);
+		GC.KeepAlive(processor);
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static WeakReference SubmitTemporaryText(CommandProcessor processor, string script, CommandErrorCode expected)
+	{
+		// Avoid keeping the submitted string alive through the test data.
+		var text = new string(script.AsSpan());
+		var result = processor.Enqueue(text);
+		if (result.IsSuccess)
+			result = Assert.Single(Collect(processor));
+		Assert.Equal(expected, result.Error.Code);
+		return new WeakReference(text);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

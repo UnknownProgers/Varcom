@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Varcom.Contracts;
 using Xunit;
 using static Varcom.Tests.TestCommands;
@@ -9,6 +10,36 @@ namespace Varcom.Tests;
 [Trait("Category", "Allocations")]
 public sealed class AllocationTests
 {
+	[Fact]
+	public void LargeStringBatchReusesTokenArraysAcrossEnqueueAndInsert()
+	{
+		const int batchSize = 4096;
+		var script = string.Join(';', Enumerable.Repeat("ping", batchSize));
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, batchSize);
+		var calls = 0;
+		using var registration = registry.RegisterMethod(new("ping", "", []), _ =>
+		{
+			calls++;
+			return CommandResult.Ok();
+		});
+
+		processor.Enqueue(script);
+		processor.Update();
+		processor.Insert(script);
+		processor.Update();
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		processor.Enqueue(script);
+		processor.Update();
+		processor.Insert(script);
+		processor.Update();
+		var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+		Assert.Equal(4 * batchSize, calls);
+		Assert.Equal(0L, allocated);
+	}
+
 	[Fact]
 	public void ExternalSuspendAndResumeDoNotAllocateAfterWarmup()
 	{

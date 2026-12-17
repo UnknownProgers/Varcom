@@ -220,7 +220,8 @@ with recovery at the next physical line. Optional separateLines: false preserves
 newline-as-whitespace grammar. It allocates persistent token arrays for public invocations.
 
 String overloads delegate to CommandTextPreparer, which owns reusable tokenization/staging
-storage and rents token arrays for pending calls. PreparedTextCommands is a synchronous
+storage and a lazy, processor-local pool of token arrays. Arrays are grouped by power-of-two
+capacity and retained up to the peak concurrent demand for each size. PreparedTextCommands is a synchronous
 lease that returns only rentals not transferred to the queue. Accepted calls return their
 arrays cleared after execution. The processor has no scanner, token staging or rental logic. Syntax failure rejects the
 whole submission and releases staged tokens. Unknown names and invalid argument values are

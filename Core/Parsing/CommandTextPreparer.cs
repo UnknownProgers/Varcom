@@ -1,6 +1,5 @@
 #nullable enable
 
-using System.Buffers;
 using System.Collections.Generic;
 using Varcom.Contracts;
 using Varcom.Processing;
@@ -12,6 +11,7 @@ internal sealed class CommandTextPreparer(int initialCapacity)
 {
 	private readonly List<CmdString> _tokens = new(initialCapacity);
 	private readonly List<QueuedInvocation> _commands = new(initialCapacity);
+	private TokenArrayPool? _pool;
 	private int _position;
 
 	internal PreparedTextCommands Prepare(string text)
@@ -24,9 +24,8 @@ internal sealed class CommandTextPreparer(int initialCapacity)
 				if (!result.IsSuccess)
 					return new PreparedTextCommands(this, result);
 
-				var tokens = ArrayPool<CmdString>.Shared.Rent(_tokens.Count);
-				_tokens.CopyTo(tokens);
-				_commands.Add(QueuedInvocation.FromText(new CommandInvocation(tokens, _tokens.Count), rentedTokens: true));
+				_pool ??= new TokenArrayPool();
+				_commands.Add(QueuedInvocation.FromText(_pool.Rent(_tokens), _pool));
 			}
 
 			return new PreparedTextCommands(this, _commands.Count == 0

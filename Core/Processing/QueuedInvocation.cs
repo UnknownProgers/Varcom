@@ -1,6 +1,5 @@
 #nullable enable
 
-using System.Buffers;
 using Varcom.Bindings;
 using Varcom.Contracts;
 using Varcom.Parsing;
@@ -12,16 +11,18 @@ internal readonly struct QueuedInvocation
 {
 	private readonly CommandInvocation _text;
 	private readonly ICommandBuffer? _typedBuffer;
-	private readonly bool _rentedTokens;
+	private readonly TokenArrayPool? _tokenOwner;
 
-	private QueuedInvocation(CommandInvocation text, ICommandBuffer? typedBuffer, bool rentedTokens = false)
+	private QueuedInvocation(CommandInvocation text, ICommandBuffer? typedBuffer, TokenArrayPool? tokenOwner = null)
 	{
 		_text = text;
 		_typedBuffer = typedBuffer;
-		_rentedTokens = rentedTokens;
+		_tokenOwner = tokenOwner;
 	}
 
-	internal static QueuedInvocation FromText(CommandInvocation text, bool rentedTokens = false) => new(text, null, rentedTokens);
+	internal static QueuedInvocation FromText(CommandInvocation text, TokenArrayPool? tokenOwner = null) =>
+		new(text, null, tokenOwner);
+
 	internal static QueuedInvocation FromTyped(ICommandBuffer buffer) => new(default, buffer);
 
 	internal CommandResult Execute(CommandRegistry registry, ArgumentBuffer buffer)
@@ -53,9 +54,5 @@ internal readonly struct QueuedInvocation
 			: binding.Execute(_text, buffer);
 	}
 
-	internal void Release()
-	{
-		if (_rentedTokens)
-			ArrayPool<CmdString>.Shared.Return(_text.Tokens, clearArray: true);
-	}
+	internal void Release() => _tokenOwner?.Return(_text);
 }

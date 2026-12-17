@@ -214,6 +214,34 @@ public sealed class CommandTokenizerTests
 	}
 
 	[Fact]
+	public void SuspendedTextKeepsItsTokensWhileOtherBatchesReuseArrays()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, 0);
+		CommandSuspension token = default;
+		using var pause = registry.RegisterMethod(new("pause", "", []), _ => processor.Suspend(out token));
+		using var add = registry.RegisterMethod(Info(), a => CommandResult.Ok(a.Get<int>(0) * a.Get<int>(1)));
+		processor.Enqueue("pause; add 7; add 3 4");
+		Assert.True(Assert.Single(Collect(processor)).IsSuccess);
+
+		for (var i = 0; i < 10; i++)
+		{
+			Assert.Equal(CommandErrorCode.InvalidSyntax, processor.Insert("add 1; add 2 3; broken \"").Error.Code);
+			processor.Enqueue("add 5 6; add 8");
+			var ready = Collect(processor);
+			Assert.Equal(2, ready.Count);
+			Assert.Equal(30, ready[0].Value.Get<int>());
+			Assert.Equal(8, ready[1].Value.Get<int>());
+		}
+
+		Assert.True(processor.Resume(token));
+		var resumed = Collect(processor);
+		Assert.Equal(2, resumed.Count);
+		Assert.Equal(7, resumed[0].Value.Get<int>());
+		Assert.Equal(12, resumed[1].Value.Get<int>());
+	}
+
+	[Fact]
 	public void PreparingAnotherBatchBeforeExecutionDoesNotReleaseQueuedTokens()
 	{
 		var registry = new CommandRegistry();

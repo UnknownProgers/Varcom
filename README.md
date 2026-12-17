@@ -288,13 +288,16 @@ are preserved. Both string overloads use these default rules, including physical
 separators. For newline-as-whitespace parsing use CommandTokenizer(separateLines: false)
 and pass the resulting invocations to either method. Null text throws.
 
-A separate text-preparation component owns scanning, staging and rentals. String overloads
-only place prepared calls in the queue. Disposing preparation returns untransferred rentals;
-accepted calls retain ownership until execution, including across subsequent preparations.
-Warmed convenience text enqueue/insertion reuses rented token arrays, returning and clearing
-them after execution. Prepared invocations can also be queued repeatedly without allocations
-within queue capacity. Initial rentals, public tokenization, loading text and buffer growth
-can allocate. CmdString results retain immutable source strings rather than rented arrays.
+Each processor creates its own token array pool on first use of the string overloads.
+Each call rents one array sized to the next power of two for its name and arguments.
+Pending calls keep their arrays while waiting. Execution and syntax rejection clear and
+return the arrays they finish using. Extracted CmdString values retain their source strings.
+
+The pool retains cleared arrays for the lifetime of the processor. A new peak in simultaneous
+rentals for any array size can allocate, even when the execution queue has enough capacity.
+Public CommandTokenizer invocations own separate arrays and can be queued repeatedly
+without allocations within queue capacity. Tokenization through that public API and
+loading text can allocate.
 No per-update budget or recursion limit is imposed.
 
 ## Waiting for frames or application readiness
