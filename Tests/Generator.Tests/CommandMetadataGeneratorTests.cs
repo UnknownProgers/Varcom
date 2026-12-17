@@ -21,6 +21,31 @@ public sealed class CommandMetadataGeneratorTests
 		.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
 	[Fact]
+	public void MetadataIdsFollowAllRoslynMembersIncludingImplicitOnes()
+	{
+		const string source = """
+		                      using Varcom;
+		                      public class Owner
+		                      {
+		                          public int Unmarked;
+		                          [Var("value")] public int Value { get; set; }
+		                          [Cmd("reset")] public void Reset() { }
+		                          [Var("flag")] public bool Flag;
+		                      }
+		                      [CmdModule] public partial class Commands { }
+		                      """;
+		var members = Create(source).GetTypeByMetadataName("Owner")!.GetMembers();
+		var assembly = Load(source);
+		var owner = assembly.GetType("Owner")!;
+		var registry = new CommandRegistry();
+		GenerateMetadata(assembly, registry);
+		Assert.Equal(3, registry.GetMetadata().Count);
+		Assert.False(registry.ContainsMetadata(owner, 0));
+		for (var i = 0; i < members.Length; i++)
+			Assert.Equal(members[i].Name is "Value" or "Reset" or "Flag", registry.ContainsMetadata(owner, i + 1));
+	}
+
+	[Fact]
 	public void CatalogDescribesDeclarationsWithoutCreatingOwnersOrHandlers()
 	{
 		var assembly = Load("""

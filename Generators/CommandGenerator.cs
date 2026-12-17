@@ -70,12 +70,15 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
 			var registrations = new List<string>();
 			var valid = AddHandler(context, owner, registrations, metadata);
+			// Metadata IDs are one-based positions, including unannotated and implicit members.
+			var memberId = 0;
 			foreach (var member in owner.GetMembers())
 			{
+				memberId++;
 				if (member is IMethodSymbol method && Attribute(member, "Cmd") is { } cmd)
-					valid &= AddMethod(context, method, cmd, registrations, metadata);
+					valid &= AddMethod(context, method, cmd, registrations, metadata, memberId);
 				if (Attribute(member, "Var") is { } variable)
-					valid &= AddVariable(context, member, variable, registrations, metadata);
+					valid &= AddVariable(context, member, variable, registrations, metadata, memberId);
 			}
 
 			if (!valid || registrations.Count == 0)
@@ -157,7 +160,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 	}
 
 	private static bool AddMethod(SourceProductionContext context, IMethodSymbol method, AttributeData attr, List<string> registrations,
-		CommandMetadataGenerator metadata)
+		CommandMetadataGenerator metadata, int memberId)
 	{
 		var implementation = method.PartialImplementationPart ?? method;
 		if (implementation.IsAsync)
@@ -187,14 +190,14 @@ public sealed class CommandGenerator : IIncrementalGenerator
 		var target = method.IsStatic ? Type(method.ContainingType) : "owner";
 		var call = $"{target}.@{method.Name}({Arguments(parameters)})";
 		var body = method.ReturnsVoid ? $"{{ {call}; return global::Varcom.Contracts.CommandResult.Ok(); }}" : call;
-		metadata.Command(method, Info(attr, parameters, true));
+		metadata.Command(method, memberId, Info(attr, parameters, true));
 		var info = Info(attr, parameters, false);
 		registrations.Add($"registry.RegisterMethod({info}, args => {body})");
 		return true;
 	}
 
 	private static bool AddVariable(SourceProductionContext context, ISymbol member, AttributeData attr, List<string> registrations,
-		CommandMetadataGenerator metadata)
+		CommandMetadataGenerator metadata, int memberId)
 	{
 		ITypeSymbol type;
 		bool readOnly;
@@ -234,7 +237,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 			$"new global::Varcom.Contracts.VariableInfo({Text(attr, 0)}, {description}, typeof({Type(type)}), {readOnly.ToString().ToLowerInvariant()})";
 		var info =
 			$"new global::Varcom.Contracts.CommandInfo({Text(attr, 0)}, {description}, new global::Varcom.Contracts.CommandParameter[] {{ new global::Varcom.Contracts.CommandParameter(\"value\", typeof({Type(type)}), true) }})";
-		metadata.Variable(member, info, variable);
+		metadata.Variable(member, memberId, info, variable);
 		var variableInfo =
 			$"new global::Varcom.Contracts.VariableInfo({Text(attr, 0)}, {Literal("")}, typeof({Type(type)}), {readOnly.ToString().ToLowerInvariant()})";
 		registrations.Add($"registry.RegisterVariable<{Type(type)}>({variableInfo}, () => {access}{setter})");

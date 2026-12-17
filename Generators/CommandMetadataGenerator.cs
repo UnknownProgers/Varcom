@@ -11,26 +11,19 @@ internal sealed class CommandMetadataGenerator(string assembly)
 	private readonly Dictionary<ISymbol, string> _entries = new(SymbolEqualityComparer.Default);
 	private readonly string _namespace = "Varcom.Generated." + CommandGenerator.Safe(assembly);
 
-	internal void Command(ISymbol symbol, string info) =>
-		Add(symbol, info, "null");
+	internal void Command(INamedTypeSymbol type, string info) =>
+		Add(type, 0, info, "null");
 
-	internal void Variable(ISymbol symbol, string info, string variable) =>
-		Add(symbol, info, variable);
+	internal void Command(IMethodSymbol method, int memberId, string info) =>
+		Add(method, memberId, info, "null");
 
-	private void Add(ISymbol symbol, string info, string variable)
+	internal void Variable(ISymbol symbol, int memberId, string info, string variable) =>
+		Add(symbol, memberId, info, variable);
+
+	private void Add(ISymbol symbol, int memberId, string info, string variable)
 	{
 		if (_entries.ContainsKey(symbol)) return;
 		var owner = symbol is INamedTypeSymbol type ? type : symbol.ContainingType;
-		var memberId = 0;
-		if (symbol is not INamedTypeSymbol)
-		{
-			foreach (var member in owner.GetMembers())
-			{
-				memberId++;
-				if (SymbolEqualityComparer.Default.Equals(member, symbol)) break;
-			}
-		}
-
 		var ownerType = $"typeof({owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)})";
 		var formattedInfo = FormatExpression(SyntaxFactory.ParseExpression(info), 4);
 		var formattedVariable = FormatExpression(SyntaxFactory.ParseExpression(variable), 4);
