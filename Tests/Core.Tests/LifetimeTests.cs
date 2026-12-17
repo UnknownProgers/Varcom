@@ -8,6 +8,30 @@ namespace Varcom.Tests;
 
 public sealed class LifetimeTests
 {
+	[Fact]
+	public void ClearPendingReleasesReferencesFromTypedAndTextQueues()
+	{
+		var processor = new CommandProcessor(new CommandRegistry());
+		var (text, payload) = SubmitAndClear(processor);
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
+		Assert.False(text.IsAlive);
+		Assert.False(payload.IsAlive);
+		GC.KeepAlive(processor);
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static (WeakReference, WeakReference) SubmitAndClear(CommandProcessor processor)
+	{
+		var text = new string("echo temporary".AsSpan());
+		var label = new string('x', 256);
+		Assert.True(processor.Enqueue(text).IsSuccess);
+		processor.Enqueue(new WideCommand(1, 2, 3, 4, 5, 6, 7, 8, label));
+		processor.ClearPending();
+		return (new WeakReference(text), new WeakReference(label));
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

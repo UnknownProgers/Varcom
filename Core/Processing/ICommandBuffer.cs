@@ -7,4 +7,5 @@ namespace Varcom.Processing;
 internal interface ICommandBuffer
 {
 	CommandResult ExecuteNext(CommandRegistry registry);
+	void Clear();
 }

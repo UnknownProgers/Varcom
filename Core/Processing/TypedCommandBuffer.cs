@@ -12,6 +12,8 @@ internal sealed class TypedCommandBuffer<TCommand>(int initialCapacity) : IComma
 
 	internal void Add(in TCommand command) => _commands.Enqueue(command);
 
+	public void Clear() => _commands.Clear();
+
 	public CommandResult ExecuteNext(CommandRegistry registry)
 	{
 		// Consume the payload even when no handler is currently available.

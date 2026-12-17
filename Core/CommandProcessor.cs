@@ -209,10 +209,39 @@ public sealed class CommandProcessor
 
 	private void Discard(CommandSequence sequence)
 	{
-		// Typed submissions are single-call sequences. Only text or prepared calls can remain here.
-		while (sequence.Head >= 0)
-			_executionQueue.Dequeue(sequence).Release();
+		_executionQueue.DiscardPending(sequence);
 		_executionQueue.Remove(sequence);
+	}
+
+	/// <summary>Discards all pending calls and waits without callbacks. The current call finishes normally.
+	/// Registrations, buffer capacity and calls submitted after clearing are preserved.</summary>
+	public void ClearPending()
+	{
+		_suspensions?.Clear();
+		foreach (var pair in _commandBuffers)
+			pair.Value.Clear();
+
+		_executionQueue.ResetInsertion();
+		// Keep the current node as the batch boundary so a subsequent Enqueue waits for the next Update.
+		_updateBoundary = _currentSequence;
+		var sequence = _executionQueue.First;
+		while (sequence != null)
+		{
+			var next = sequence.Next;
+			if (sequence == _currentSequence)
+			{
+				_executionQueue.DiscardPending(sequence);
+				sequence.Suspended = false;
+				sequence.WaitUntilFrame = 0;
+				sequence.ResumeFrame = 0;
+				_cancelCurrent = false;
+				_stopSequence = false;
+			}
+			else
+				Discard(sequence);
+
+			sequence = next;
+		}
 	}
 
 	/// <summary>

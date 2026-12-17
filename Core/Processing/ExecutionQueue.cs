@@ -100,6 +100,13 @@ internal sealed class ExecutionQueue(int capacity)
 		return invocation;
 	}
 
+	internal void DiscardPending(CommandSequence sequence)
+	{
+		while (sequence.Head >= 0)
+			Dequeue(sequence).Release();
+		sequence.InsertionTail = -1;
+	}
+
 	internal void Remove(CommandSequence sequence)
 	{
 		if (sequence.Previous == null)

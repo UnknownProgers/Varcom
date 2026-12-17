@@ -10,6 +10,34 @@ namespace Varcom.Tests;
 public sealed class WarmedQueueAllocationTests
 {
 	[Fact]
+	public void ClearPendingReusesTextPreparedAndTypedStorage()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 0);
+		var tokenizer = new CommandTokenizer("add 7");
+		Assert.True(tokenizer.TryRead(out var prepared, out _));
+		var total = 0;
+		using var binding = registry.Register(Info(), a => new Add(a.Get<int>(0)), new Handler(c =>
+		{
+			total += c.Value;
+			return CommandResult.Ok();
+		}));
+
+		CheckWarmedLoop(() =>
+		{
+			total = 0;
+			processor.Enqueue("add 1; add 2 3");
+			processor.Enqueue(new Add(4));
+			processor.Insert(prepared);
+			processor.ClearPending();
+			processor.Enqueue(prepared);
+			processor.Enqueue(new Add(8));
+			processor.Update();
+			return total == 15;
+		});
+	}
+
+	[Fact]
 	public void CancelReturnsRentedTokensAndPreservesPreparedCallsWithoutAllocating()
 	{
 		var registry = new CommandRegistry();

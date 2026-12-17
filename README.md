@@ -392,6 +392,17 @@ continuation, including any later `Insert` from that call. Independent `Enqueue`
 keep their order. Discarding a continuation takes time proportional to its remaining
 calls and releases their rented token arrays.
 
+Use `processor.ClearPending()` on the game thread when all pending work belongs to
+a level being unloaded. It discards queued typed, text and prepared calls, including
+frame waits, suspended tails and work already signalled for the next update. Outstanding
+tokens expire. Skipped calls produce no completion callbacks. Registrations and grown
+buffer capacities remain available for reuse. Other processors are unaffected.
+
+If a handler or callback calls `ClearPending()`, the current call finishes normally.
+Only work pending at the moment of clearing is discarded. Subsequent `Insert` calls
+can run in the current update and subsequent `Enqueue` calls wait until the next one.
+Use `Cancel(token)` when independent sequences must survive.
+
 Results include the wait command itself, with no extra callbacks for waiting sequences.
 Callback exceptions preserve remaining work and waits; elapsed frames still count on every
 Update even if another sequence's callback throws. Scheduling is a side effect: a later

@@ -9,6 +9,79 @@ namespace Varcom.Tests;
 public sealed class CommandWaitTests
 {
 	[Fact]
+	public void ClearPendingDropsWaitsAndQueuedCallsAndKeepsTheProcessorReusable()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var tokens = new List<CommandSuspension>();
+		using var pause = fixture.Registry.RegisterMethod(new("pause", "", []), _ =>
+		{
+			tokens.Add(Suspend(processor));
+			return CommandResult.Ok();
+		});
+		processor.Enqueue("wait 2; add 1");
+		processor.Enqueue("pause; add 2");
+		processor.Enqueue("pause; add 3");
+		processor.Update();
+		Assert.True(processor.Resume(tokens[0]));
+		processor.Enqueue(new Add(4));
+		processor.Insert("add 5");
+		processor.ClearPending();
+		processor.ClearPending();
+		Assert.False(processor.Resume(tokens[1]));
+		Assert.False(processor.Cancel(tokens[1]));
+		processor.Enqueue(new Add(6));
+		processor.Insert("add 7");
+		Assert.Equal(2, Collect(processor).Count);
+		Assert.Empty(Collect(processor));
+		Assert.Equal(new[] { 7, 6 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void ClearDuringHandlerPreservesCurrentResultAndNewSubmissions()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		CommandSuspension token = default;
+		using var reset = fixture.Registry.RegisterMethod(new("reset", "", []), _ =>
+		{
+			processor.Insert("add 1");
+			token = Suspend(processor);
+			processor.ClearPending();
+			processor.Enqueue(new Add(2));
+			processor.Insert("add 3");
+			return CommandResult.Ok(42);
+		});
+		processor.Enqueue("wait 2; add 4");
+		processor.Enqueue("reset; add 5");
+		processor.Enqueue(new Add(6));
+		var results = Collect(processor);
+		Assert.Equal(3, results.Count);
+		Assert.Equal(42, results[1].Value.Get<int>());
+		Assert.False(processor.Resume(token));
+		Assert.Equal(new[] { 3 }, fixture.Seen);
+		Assert.Single(Collect(processor));
+		Assert.Equal(new[] { 3, 2 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void ClearInThrowingCallbackPreservesOnlyLaterWork()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		processor.Enqueue("add 1; add 2");
+		processor.Enqueue(new Add(3));
+		Assert.Throws<InvalidOperationException>(() => processor.Update(_ =>
+		{
+			processor.ClearPending();
+			processor.Enqueue(new Add(4));
+			throw new InvalidOperationException("Callback failed");
+		}));
+		Assert.Single(Collect(processor));
+		Assert.Equal(new[] { 1, 4 }, fixture.Seen);
+	}
+
+	[Fact]
 	public void CancelConsumesOnlyTheMatchingActiveToken()
 	{
 		using var fixture = new Fixture();
