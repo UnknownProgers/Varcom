@@ -21,6 +21,53 @@ public sealed class CommandMetadataGeneratorTests
 		.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
 	[Fact]
+	public void ChangingModuleSelectionUpdatesOnlyModuleSource()
+	{
+		const string source = """
+		                      using Varcom;
+		                      public class First { [Cmd("one")] public void One() { } }
+		                      public class Second { [Cmd("two")] public void Two() { } }
+		                      [CmdModule(typeof(First))] public partial class Commands { }
+		                      """;
+		var input = Create(source);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new CommandGenerator().AsSourceGenerator());
+		driver = driver.RunGenerators(input);
+		var initial = driver.GetRunResult().Results.Single().GeneratedSources.ToDictionary(s => s.HintName);
+		var changed = input.ReplaceSyntaxTree(input.SyntaxTrees.Single(),
+			CSharpSyntaxTree.ParseText(source.Replace("typeof(First)", "typeof(Second)")));
+		driver = driver.RunGeneratorsAndUpdateCompilation(changed, out var output, out var diagnostics);
+		AssertNoErrors((CSharpCompilation)output, diagnostics);
+		var updated = driver.GetRunResult().Results.Single().GeneratedSources.ToDictionary(s => s.HintName);
+
+		Assert.Contains("global::Second owner0", updated["Varcom.Module.0.g.cs"].SourceText.ToString());
+		foreach (var hint in new[] { "Varcom.Registrations.g.cs", "Varcom.Metadata.g.cs" })
+			Assert.Same(initial[hint].SourceText, updated[hint].SourceText);
+	}
+
+	[Fact]
+	public void EditingOnlyHelpReusesRegistrationAndModuleSources()
+	{
+		const string source = """
+		                      using Varcom;
+		                      public class Owner { [Cmd("ping", "old help")] public void Ping() { } }
+		                      [CmdModule] public partial class Commands { }
+		                      """;
+		var input = Create(source);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new CommandGenerator().AsSourceGenerator());
+		driver = driver.RunGenerators(input);
+		var initial = driver.GetRunResult().Results.Single().GeneratedSources.ToDictionary(s => s.HintName);
+		var changed = input.ReplaceSyntaxTree(input.SyntaxTrees.Single(),
+			CSharpSyntaxTree.ParseText(source.Replace("old help", "new help")));
+		driver = driver.RunGeneratorsAndUpdateCompilation(changed, out var output, out var diagnostics);
+		AssertNoErrors((CSharpCompilation)output, diagnostics);
+		var updated = driver.GetRunResult().Results.Single().GeneratedSources.ToDictionary(s => s.HintName);
+
+		Assert.Contains("new help", updated["Varcom.Metadata.g.cs"].SourceText.ToString());
+		foreach (var hint in new[] { "Varcom.Registrations.g.cs", "Varcom.Module.0.g.cs" })
+			Assert.Same(initial[hint].SourceText, updated[hint].SourceText);
+	}
+
+	[Fact]
 	public void MetadataPreservesEscapedDescriptionsAndOptionalValues()
 	{
 		var assembly = Load("""

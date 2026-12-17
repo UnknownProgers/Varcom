@@ -9,40 +9,64 @@ namespace Varcom.Generators;
 
 internal static class CommandModuleGenerator
 {
-	internal static void Generate(SourceProductionContext context, Compilation compilation, INamedTypeSymbol[] modules,
+	internal sealed class Analysis
+	{
+		internal readonly List<Diagnostic> Diagnostics = new();
+		internal readonly List<Module> Modules = new();
+	}
+
+	// Only value data crosses the cache boundary. Never reuse symbols from a previous compilation.
+	internal sealed class Module(string hint, string ns, string name, string modifiers,
+		(string Type, string Registration)[] owners) : IEquatable<Module>
+	{
+		internal string Hint { get; } = hint;
+		internal string Namespace { get; } = ns;
+		internal string Name { get; } = name;
+		internal string Modifiers { get; } = modifiers;
+		internal (string Type, string Registration)[] Owners { get; } = owners;
+
+		public bool Equals(Module? other) => other != null && Hint == other.Hint && Namespace == other.Namespace
+			&& Name == other.Name && Modifiers == other.Modifiers && Owners.SequenceEqual(other.Owners);
+
+		public override bool Equals(object? obj) => Equals(obj as Module);
+		public override int GetHashCode() => Hint.GetHashCode();
+	}
+
+	internal static Analysis Analyze(Compilation compilation, INamedTypeSymbol[] modules,
 		IReadOnlyList<INamedTypeSymbol> owners)
 	{
+		var result = new Analysis();
+		var diagnostics = result.Diagnostics;
 		var registrationType = "global::Varcom.Generated." + CommandGenerator.Safe(compilation.AssemblyName ?? "Application") +
 		                       ".CommandRegistration";
 		if (modules.Length == 0)
 		{
 			if (owners.Count != 0)
-				CommandGenerator.Report(context, owners[0],
+				CommandGenerator.Report(diagnostics, owners[0],
 					"Declare at least one partial class with [CmdModule] to group command registrations.");
-			return;
+			return result;
 		}
 
 		HashSet<INamedTypeSymbol>? localOwners = null;
 		var index = 0;
 		foreach (var module in modules.OrderBy(Type, StringComparer.Ordinal))
 		{
-			if (!ValidModule(context, module)) continue;
+			if (!ValidModule(diagnostics, module)) continue;
 			var attr = module.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == "Varcom.CmdModuleAttribute");
 			if (attr.ConstructorArguments.Length != 1 || attr.ConstructorArguments[0].Kind != TypedConstantKind.Array)
 			{
-				CommandGenerator.Report(context, module, "CmdModule requires a list of owner types.");
+				CommandGenerator.Report(diagnostics, module, "CmdModule requires a list of owner types.");
 				continue;
 			}
 
 			var types = attr.ConstructorArguments[0];
 			if (types.IsNull)
 			{
-				CommandGenerator.Report(context, module, "CmdModule owner list cannot be null.");
+				CommandGenerator.Report(diagnostics, module, "CmdModule owner list cannot be null.");
 				continue;
 			}
 
-			var selected = new List<INamedTypeSymbol>();
-			var registrations = new List<string>();
+			var selected = new List<(string Type, string Registration)>();
 			var valid = true;
 			// Automatic selection already contains distinct, validated local owners.
 			var automatic = types.Values.IsEmpty;
@@ -54,7 +78,7 @@ internal static class CommandModuleGenerator
 				if (requestedType is not INamedTypeSymbol owner || owner.TypeKind != TypeKind.Class || owner.IsGenericType ||
 				    owner.ContainingType != null || owner.DeclaredAccessibility != Accessibility.Public)
 				{
-					CommandGenerator.Report(context, module,
+					CommandGenerator.Report(diagnostics, module,
 						"CmdModule members must be public non-generic top-level owners with generated registration.");
 					valid = false;
 					continue;
@@ -62,7 +86,7 @@ internal static class CommandModuleGenerator
 
 				if (seen != null && seen.Contains(owner))
 				{
-					CommandGenerator.Report(context, module, $"CmdModule lists '{owner.Name}' more than once.");
+					CommandGenerator.Report(diagnostics, module, $"CmdModule lists '{owner.Name}' more than once.");
 					valid = false;
 					continue;
 				}
@@ -72,14 +96,13 @@ internal static class CommandModuleGenerator
 					: ExternalRegistration(compilation, owner);
 				if (target == null)
 				{
-					CommandGenerator.Report(context, module, $"'{owner.Name}' has no available generated registration.");
+					CommandGenerator.Report(diagnostics, module, $"'{owner.Name}' has no available generated registration.");
 					valid = false;
 					continue;
 				}
 
 				seen?.Add(owner);
-				selected.Add(owner);
-				registrations.Add(target);
+				selected.Add((Type(owner), target));
 			}
 
 			if (!valid) continue;
@@ -88,12 +111,14 @@ internal static class CommandModuleGenerator
 				? ""
 				: module.ContainingNamespace
 					.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
-			Emit(context, $"Varcom.Module.{index++}.g.cs", ns, module.Name,
-				module.DeclaredAccessibility == Accessibility.Public ? "public partial" : "internal partial", selected, registrations);
+			result.Modules.Add(new Module($"Varcom.Module.{index++}.g.cs", ns, module.Name,
+				module.DeclaredAccessibility == Accessibility.Public ? "public partial" : "internal partial", selected.ToArray()));
 		}
+
+		return result;
 	}
 
-	private static bool ValidModule(SourceProductionContext context, INamedTypeSymbol module)
+	private static bool ValidModule(List<Diagnostic> diagnostics, INamedTypeSymbol module)
 	{
 		if (module.TypeKind != TypeKind.Class || module.IsFileLocal || module.IsRecord || module.IsStatic || module.IsAbstract ||
 		    module.IsGenericType ||
@@ -101,7 +126,7 @@ internal static class CommandModuleGenerator
 		    module.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not ClassDeclarationSyntax syntax ||
 		                                              !syntax.Modifiers.Any(SyntaxKind.PartialKeyword)))
 		{
-			CommandGenerator.Report(context, module,
+			CommandGenerator.Report(diagnostics, module,
 				"CmdModule must be a non-abstract, non-generic top-level partial class without a base class.");
 			return false;
 		}
@@ -110,7 +135,7 @@ internal static class CommandModuleGenerator
 		    module.GetMembers().Any(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is
 			    "Varcom.CmdAttribute" or "Varcom.VarAttribute")))
 		{
-			CommandGenerator.Report(context, module, "CmdModule cannot also be a command owner or handler.");
+			CommandGenerator.Report(diagnostics, module, "CmdModule cannot also be a command owner or handler.");
 			return false;
 		}
 
@@ -119,7 +144,7 @@ internal static class CommandModuleGenerator
 			    i.Name == "Dispose" && i.ContainingType.ToDisplayString() == "System.IDisposable")) ||
 		    module.GetMembers("_varcomRegistration").Length != 0)
 		{
-			CommandGenerator.Report(context, module,
+			CommandGenerator.Report(diagnostics, module,
 				"CmdModule generates its constructor, Dispose and _varcomRegistration; do not declare them manually.");
 			return false;
 		}
@@ -148,25 +173,25 @@ internal static class CommandModuleGenerator
 			: null;
 	}
 
-	private static void Emit(SourceProductionContext context, string hint, string ns, string name, string modifiers,
-		IReadOnlyList<INamedTypeSymbol> owners, IReadOnlyList<string> registrationTypes)
+	internal static void Emit(SourceProductionContext context, Module module)
 	{
+		var ns = module.Namespace;
 		var namespaceDeclaration = ns.Length == 0 ? "" : $"namespace {ns};";
 		var parameters = string.Join(",\n", new[] { "        global::Varcom.CommandRegistry registry" }
-			.Concat(owners.Select((owner, i) => $"        {Type(owner)} owner{i}")));
-		var registrations = string.Join(",\n", registrationTypes.Select((type, i) =>
-			$"            () => {type}.Register(registry, owner{i})"));
+			.Concat(module.Owners.Select((owner, i) => $"        {owner.Type} owner{i}")));
+		var registrations = string.Join(",\n", module.Owners.Select((owner, i) =>
+			$"            () => {owner.Registration}.Register(registry, owner{i})"));
 
 		var source = $$"""
 		               // <auto-generated/>
 		               #nullable enable
 		               {{namespaceDeclaration}}
 
-		               {{modifiers}} class @{{name}} : global::System.IDisposable
+		               {{module.Modifiers}} class @{{module.Name}} : global::System.IDisposable
 		               {
 		                   private global::System.IDisposable? _varcomRegistration;
 
-		                   public @{{name}}(
+		                   public @{{module.Name}}(
 		               {{parameters}})
 		                   {
 		                       _varcomRegistration = global::Varcom.RegistrationGroup.Create(
@@ -181,7 +206,7 @@ internal static class CommandModuleGenerator
 		                   }
 		               }
 		               """;
-		context.AddSource(hint, source);
+		context.AddSource(module.Hint, source);
 	}
 
 	private static string Type(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
