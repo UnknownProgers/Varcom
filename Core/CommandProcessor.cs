@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Varcom.Contracts;
 using Varcom.Parsing;
 using Varcom.Processing;
@@ -22,6 +23,10 @@ public sealed class CommandProcessor
 	private bool _stopSequence;
 	private CommandSequence? _currentSequence;
 	private ulong _frame;
+	// Tokens contain only numbers. Only the processor owns the pending continuations.
+	private static long _nextProcessorId;
+	private readonly long _processorId = Interlocked.Increment(ref _nextProcessorId);
+	private Dictionary<ulong, CommandSequence>? _suspensions;
 	private ulong _suspensionGeneration;
 
 	/// <summary>Sizes the execution queue and text staging buffers. Each typed queue starts with four slots.</summary>
@@ -151,22 +156,21 @@ public sealed class CommandProcessor
 			return CommandResult.Fail(CommandErrorCode.ExecutionFailed, "The sequence is already waiting.");
 
 		_suspensionGeneration = unchecked(_suspensionGeneration + 1);
+		_suspensions ??= new Dictionary<ulong, CommandSequence>();
+		_suspensions.Add(_suspensionGeneration, sequence);
 		sequence.Generation = _suspensionGeneration;
 		sequence.Suspended = true;
 		_stopSequence = true;
 
-		suspension = new CommandSuspension(this, sequence, sequence.Generation);
+		suspension = new CommandSuspension(_processorId, sequence.Generation);
 		return CommandResult.Ok();
 	}
 
 	/// <summary>Signals one sequence. Its continuation runs on a subsequent Update, never inline.</summary>
 	public bool Resume(CommandSuspension suspension)
 	{
-		var sequence = suspension.Sequence;
-		if (suspension.Owner != this
-		    || sequence == null
-		    || !sequence.Suspended
-		    || sequence.Generation != suspension.Generation)
+		if (suspension.ProcessorId != _processorId || _suspensions == null ||
+		    !_suspensions.Remove(suspension.Generation, out var sequence))
 			return false;
 
 		sequence.Suspended = false;
@@ -229,7 +233,11 @@ public sealed class CommandProcessor
 		var sequence = _currentSequence;
 		_currentSequence = null;
 		if (sequence != null && sequence.Head < 0)
+		{
+			// A trailing suspension has no continuation, even if the callback threw.
+			if (sequence.Suspended) _suspensions!.Remove(sequence.Generation);
 			_executionQueue.Remove(sequence);
+		}
 	}
 
 	private TypedCommandBuffer<TCommand> GetOrCreateBuffer<TCommand>() where TCommand : struct, ICommand

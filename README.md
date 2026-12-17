@@ -375,6 +375,8 @@ ExecutionFailed without replacing it. Different sequences can wait independently
 separate external signals.
 A failed Suspend outputs a default token. Default, foreign, stale and duplicate signals return
 false; completing a sequence invalidates its token even when its storage is reused.
+A saved token holds no reference to the processor or its queue. The host must keep the
+processor alive while it expects to resume work.
 Resume never executes inline or later in the same Update that delivered the signal.
 Even Suspend followed by Resume inside the same handler defers its continuation until the
 next Update. WaitFrames(0) is a no-op only when the current sequence has no active wait.
@@ -469,6 +471,7 @@ prebuilt input strings, cached delegates and allocation-free handlers and callba
 | What can grow | What to exercise during warmup |
 |---|---|
 | Execution queue and sequence storage | Peak simultaneous calls and independent sequences, including suspended tails and nested insertions |
+| External suspensions | Peak simultaneous outstanding suspension tokens, including trailing waits during callbacks |
 | Typed queues | Each concrete command type and its largest pending batch |
 | String preparation and token pool | Largest script, tokens per call and peak simultaneous rentals for each power-of-two array size |
 | Parsed argument values | Largest number of explicitly supplied arguments in a single valid text or prepared call during `Update` |

@@ -1,20 +1,16 @@
 #nullable enable
 
-using Varcom.Processing;
-
 namespace Varcom.Contracts;
 
 /// <summary>Identifies one external suspension of one command sequence. Default and stale values cannot resume it.</summary>
 public readonly struct CommandSuspension
 {
-	internal CommandProcessor? Owner { get; }
-	internal CommandSequence? Sequence { get; }
+	internal long ProcessorId { get; }
 	internal ulong Generation { get; }
 
-	internal CommandSuspension(CommandProcessor owner, CommandSequence sequence, ulong generation)
+	internal CommandSuspension(long processorId, ulong generation)
 	{
-		Owner = owner;
-		Sequence = sequence;
+		ProcessorId = processorId;
 		Generation = generation;
 	}
 }

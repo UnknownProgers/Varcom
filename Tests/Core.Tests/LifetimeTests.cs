@@ -9,6 +9,40 @@ namespace Varcom.Tests;
 public sealed class LifetimeTests
 {
 	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SavedSuspensionDoesNotKeepProcessorAlive(bool completed)
+	{
+		var (reference, token) = CreateSuspension(completed);
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
+		Assert.False(reference.IsAlive);
+		GC.KeepAlive(token);
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static (WeakReference, CommandSuspension) CreateSuspension(bool completed)
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		CommandSuspension token = default;
+		using var pause = registry.RegisterMethod(new("pause", "", []), _ => processor.Suspend(out token));
+		using var finish = registry.RegisterMethod(new("finish", "", []), _ => CommandResult.Ok());
+		processor.Enqueue("pause; finish");
+		Assert.True(Assert.Single(Collect(processor)).IsSuccess);
+		Assert.NotEqual(default, token);
+		if (completed)
+		{
+			Assert.True(processor.Resume(token));
+			Assert.True(Assert.Single(Collect(processor)).IsSuccess);
+			Assert.False(processor.Resume(token));
+		}
+
+		return (new WeakReference(processor), token);
+	}
+
+	[Theory]
 	[InlineData("echo value", CommandErrorCode.None)]
 	[InlineData("echo value; broken \"", CommandErrorCode.InvalidSyntax)]
 	[InlineData("fail value", CommandErrorCode.ExceptionThrown)]

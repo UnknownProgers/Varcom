@@ -9,6 +9,37 @@ namespace Varcom.Tests;
 [Trait("Category", "Allocations")]
 public sealed class WarmedQueueAllocationTests
 {
+	[Fact]
+	public void ConcurrentSuspensionsReuseStorageAndRejectPreviousSignals()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		var tokens = new CommandSuspension[128];
+		var paused = 0;
+		var finished = 0;
+		CommandSuspension stale = default;
+		using var pause = registry.RegisterMethod(new("pause", "", []),
+			_ => processor.Suspend(out tokens[paused++]));
+		using var finish = registry.RegisterMethod(new("finish", "", []), _ =>
+		{
+			finished++;
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			paused = finished = 0;
+			for (var i = 0; i < tokens.Length; i++) processor.Enqueue("pause; finish");
+			processor.Update();
+			if (paused != tokens.Length || finished != 0 || processor.Resume(stale)) return false;
+			stale = tokens[0];
+			for (var i = tokens.Length - 1; i >= 0; i--)
+				if (!processor.Resume(tokens[i])) return false;
+			processor.Update();
+			return finished == tokens.Length;
+		}, iterations: 100);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
