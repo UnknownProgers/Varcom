@@ -50,7 +50,7 @@ internal readonly struct QueuedInvocation
 		var error = binding.Arguments.CompleteValidation(count, argumentError);
 		return error.Code != CommandErrorCode.None
 			? CommandResult.Fail(error)
-			: binding.Execute(new CommandArguments(_text, binding.Arguments, buffer));
+			: binding.Execute(_text, buffer);
 	}
 
 	internal void Release()

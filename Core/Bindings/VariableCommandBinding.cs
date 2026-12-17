@@ -2,6 +2,7 @@
 
 using System;
 using Varcom.Contracts;
+using Varcom.Parsing;
 
 namespace Varcom.Bindings;
 
@@ -19,11 +20,11 @@ internal sealed class VariableCommandBinding<T>(
 
 	public CommandResult Read() => IsActive ? CommandResult.Ok(CommandValue.From(_getter!())) : Unavailable();
 
-	protected override CommandResult ExecuteCore(CommandArguments arguments)
+	protected override CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer)
 	{
-		return arguments.Count == 0
+		return invocation.ArgumentCount == 0
 			? Read()
-			: _setter!(arguments.Get<T>(0));
+			: _setter!(Arguments.Get<T>(invocation, buffer, 0));
 	}
 
 	protected override void Release()

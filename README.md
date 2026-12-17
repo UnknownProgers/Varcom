@@ -19,6 +19,12 @@ submitted string, including quote/escape information, and remains valid after ex
 Use `Equals`, enumeration or `TryCopyTo(Span<char>)` without allocations. `ToString()` explicitly
 materializes decoded text and may allocate. Retaining a small view retains its entire source.
 
+When using the low-level `RegisterMethod` or `Register<TCommand>` API, read `CommandArguments`
+inside the method delegate or factory. Once it returns or throws, `Count` and `Get<T>()`
+throw `InvalidOperationException` on all copies, even for pre-tokenized calls. The factory's
+arguments expire before the typed handler runs. Values already read, including `CmdString`,
+remain valid.
+
 `CommandResult.Value` is a `CommandValue`: use `Get<int>()`, `Get<CmdString>()` or
 `TryFormat(Span<char>, out int)` without boxing or allocating formatted strings. Supported
 values are CmdString, bool, int, float, double and enum. `CommandValue.From(enumValue)`

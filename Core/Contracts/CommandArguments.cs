@@ -6,33 +6,28 @@ using Varcom.Parsing;
 
 namespace Varcom.Contracts;
 
-/// <summary>Validated tokenized arguments used by generated bindings. Values are read without boxing.</summary>
+/// <summary>Provides access to validated arguments during a synchronous method or factory call.</summary>
+/// <remarks>Count and Get throw InvalidOperationException after the delegate returns or throws.
+/// Extracted values, including CmdString, remain valid.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public struct CommandArguments
+public readonly struct CommandArguments
 {
-	private readonly CommandInvocation _invocation;
-	private readonly ArgumentParser _parser;
-	private readonly ArgumentBuffer _buffer;
-	public int Count => _invocation.ArgumentCount;
+	private readonly ArgumentBuffer? _buffer;
+	private readonly ulong _generation;
 
-	internal CommandArguments(CommandInvocation invocation, ArgumentParser parser, ArgumentBuffer buffer)
+	internal CommandArguments(ArgumentBuffer buffer, ulong generation)
 	{
-		_invocation = invocation;
-		_parser = parser;
 		_buffer = buffer;
+		_generation = generation;
 	}
+
+	public int Count => _buffer?.Count(_generation) ?? 0;
 
 	public T Get<T>(int index) where T : struct
 	{
-		if ((uint)index >= (uint)_parser.Count)
-			throw new ArgumentOutOfRangeException(nameof(index));
+		if (_buffer == null)
+			throw new InvalidOperationException("Command arguments are not initialized.");
 
-		if (index >= Count)
-			return _parser.Default(index).Get<T>();
-
-		if (!_parser.TryParse(index, _invocation.GetArgument(index), _buffer, out var value))
-			throw new InvalidOperationException("Invalid argument value.");
-
-		return value.Get<T>();
+		return _buffer.Get<T>(_generation, index);
 	}
 }

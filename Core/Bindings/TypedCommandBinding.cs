@@ -2,6 +2,7 @@
 
 using System;
 using Varcom.Contracts;
+using Varcom.Parsing;
 
 namespace Varcom.Bindings;
 
@@ -16,9 +17,9 @@ internal sealed class TypedCommandBinding<TCommand>(
 
 	internal CommandResult Handle(in TCommand command) => IsActive ? _handler!.Handle(in command) : Unavailable();
 
-	protected override CommandResult ExecuteCore(CommandArguments arguments)
+	protected override CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer)
 	{
-		var command = _factory!(arguments);
+		var command = buffer.Invoke(invocation, Arguments, _factory!);
 		return Handle(in command);
 	}
 

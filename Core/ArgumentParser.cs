@@ -40,7 +40,19 @@ internal sealed class ArgumentParser
 		|| type == typeof(double)
 		|| type.IsEnum;
 
-	internal CommandValue Default(int index) => _defaults[index];
+	internal T Get<T>(CommandInvocation invocation, ArgumentBuffer buffer, int index) where T : struct
+	{
+		if ((uint)index >= (uint)Count)
+			throw new ArgumentOutOfRangeException(nameof(index));
+
+		if (index >= invocation.ArgumentCount)
+			return _defaults[index].Get<T>();
+
+		if (!TryParse(index, invocation.GetArgument(index), buffer, out var value))
+			throw new InvalidOperationException("Invalid argument value.");
+
+		return value.Get<T>();
+	}
 
 	internal bool TryParse(int index, CmdString token, ArgumentBuffer buffer, out CommandValue value) =>
 		_parsers[index].TryParse(token, buffer, out value);

@@ -1,6 +1,7 @@
 #nullable enable
 
 using Varcom.Contracts;
+using Varcom.Parsing;
 
 namespace Varcom.Bindings;
 
@@ -11,7 +12,8 @@ internal abstract class CommandBinding(CommandInfo info)
 
 	internal ArgumentParser Arguments { get; } = new(info.Parameters);
 
-	internal CommandResult Execute(CommandArguments arguments) => IsActive ? ExecuteCore(arguments) : Unavailable();
+	internal CommandResult Execute(CommandInvocation invocation, ArgumentBuffer buffer) =>
+		IsActive ? ExecuteCore(invocation, buffer) : Unavailable();
 
 	internal void Deactivate()
 	{
@@ -22,7 +24,7 @@ internal abstract class CommandBinding(CommandInfo info)
 		Release();
 	}
 
-	protected abstract CommandResult ExecuteCore(CommandArguments arguments);
+	protected abstract CommandResult ExecuteCore(CommandInvocation invocation, ArgumentBuffer buffer);
 	protected abstract void Release();
 
 	internal static CommandResult Unavailable() => CommandResult.Fail(new CommandError(
