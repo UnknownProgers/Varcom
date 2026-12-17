@@ -28,7 +28,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
 		var modules = Attributed(context, "Varcom.CmdModuleAttribute");
 		var declarations = commands.Combine(variables).Combine(handlers).Select((data, _) =>
 			data.Left.Left.Concat(data.Left.Right).Concat(data.Right).Distinct(SymbolEqualityComparer.Default).ToArray());
-		var analysis = declarations.Select(static (symbols, _) => Analyze(symbols));
+		var analysis = declarations.Select(static (symbols, _) => Analyze(symbols))
+			.WithTrackingName("Varcom.Analysis");
 		var assembly = context.CompilationProvider.Select(static (c, _) => Safe(c.AssemblyName ?? "Application"));
 		var registrations = analysis.Select(static (a, _) => a.Registrations.ToImmutableArray())
 			.WithComparer(FragmentComparer.Instance).Combine(assembly).WithTrackingName("Varcom.Registrations");
@@ -44,7 +45,8 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
 		// Module validation needs current symbols, including registrations from referenced assemblies.
 		var moduleAnalysis = analysis.Combine(modules).Combine(context.CompilationProvider).Select(static (data, _) =>
-			CommandModuleGenerator.Analyze(data.Right, data.Left.Right.OfType<INamedTypeSymbol>().ToArray(), data.Left.Left.Owners));
+			CommandModuleGenerator.Analyze(data.Right, data.Left.Right.OfType<INamedTypeSymbol>().ToArray(), data.Left.Left.Owners))
+			.WithTrackingName("Varcom.ModuleAnalysis");
 		var moduleModels = moduleAnalysis.SelectMany(static (a, _) => a.Modules.ToImmutableArray())
 			.WithTrackingName("Varcom.Modules");
 		context.RegisterSourceOutput(moduleModels, CommandModuleGenerator.Emit);

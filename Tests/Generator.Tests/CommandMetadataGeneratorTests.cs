@@ -21,6 +21,52 @@ public sealed class CommandMetadataGeneratorTests
 		.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
 	[Fact]
+	public void UnrelatedEditKeepsAllSourceOutputsCachedButCommandRenameInvalidatesCatalogAndRegistration()
+	{
+		const string source = """
+		                      using Varcom;
+		                      public class Owner { [Cmd("ping")] public void Ping() { } }
+		                      [CmdModule] public partial class Commands { }
+		                      """;
+		var unrelated = CSharpSyntaxTree.ParseText("class Other { int Value => 1; }");
+		var input = Create(source).AddSyntaxTrees(unrelated);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(
+			generators: new[] { new CommandGenerator().AsSourceGenerator() },
+			driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+
+		GeneratorRunResult Run(CSharpCompilation compilation)
+		{
+			driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+			AssertNoErrors((CSharpCompilation)output, diagnostics);
+			return driver.GetRunResult().Results.Single();
+		}
+
+		static IncrementalStepRunReason Reason(GeneratorRunResult run, string name) =>
+			Assert.Single(Assert.Single(run.TrackedSteps["Varcom." + name]).Outputs).Reason;
+
+		Run(input);
+		var repeat = Run(input);
+		foreach (var step in new[] { "Analysis", "ModuleAnalysis", "Registrations", "Metadata", "Modules" })
+			Assert.Equal(IncrementalStepRunReason.Cached, Reason(repeat, step));
+
+		var edited = input.ReplaceSyntaxTree(unrelated, CSharpSyntaxTree.ParseText("class Other { int Value => 2; }"));
+		var unchanged = Run(edited);
+		var outputs = unchanged.TrackedOutputSteps.Values.SelectMany(steps => steps).SelectMany(step => step.Outputs).ToArray();
+		Assert.Equal(3, outputs.Length);
+		Assert.All(outputs, item => Assert.Equal(IncrementalStepRunReason.Cached, item.Reason));
+
+		var renamed = Run(edited.ReplaceSyntaxTree(edited.SyntaxTrees.First(),
+			CSharpSyntaxTree.ParseText(source.Replace("ping", "pong"))));
+		foreach (var step in new[] { "Registrations", "Metadata" })
+		{
+			Assert.Equal(IncrementalStepRunReason.Modified, Reason(renamed, step));
+			var file = Assert.Single(renamed.GeneratedSources, s => s.HintName == $"Varcom.{step}.g.cs");
+			Assert.Contains("\"pong\"", file.SourceText.ToString());
+		}
+		Assert.True(Reason(renamed, "Modules") is IncrementalStepRunReason.Unchanged or IncrementalStepRunReason.Cached);
+	}
+
+	[Fact]
 	public void ChangingModuleSelectionUpdatesOnlyModuleSource()
 	{
 		const string source = """
