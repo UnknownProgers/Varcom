@@ -31,20 +31,33 @@ if (inventory.Count != 3) throw new Exception("Wait did not resume at its target
 processor.Enqueue("wait_ready; give medkit 1");
 processor.Enqueue("wait_ready; give medkit 2");
 processor.Enqueue("wait_ready"); // No continuation, so this token expires before the signal.
-processor.Update();
-processor.Update();
+CheckUpdate(3);
+CheckUpdate(0);
 if (inventory.Count != 3) throw new Exception("External suspension resumed without a signal");
 
 // The application signals readiness on the same game thread.
 waits.SignalReady();
 if (inventory.Count != 3) throw new Exception("Signaling readiness executed commands inline");
-processor.Update();
+CheckUpdate(2);
 if (inventory.Count != 6) throw new Exception("Both sequences should resume on the next update");
 
 waits.SignalReady(); // A repeated signal has no effect.
 processor.Enqueue("wait_ready; give medkit 1");
-processor.Update();
+CheckUpdate(2);
 if (inventory.Count != 7) throw new Exception("Commands submitted after readiness should run without waiting");
+
+void CheckUpdate(int expectedResults)
+{
+	var count = 0;
+	CommandError error = default;
+	processor.Update(result =>
+	{
+		count++;
+		if (!result.IsSuccess) error = result.Error;
+	});
+	if (error.Code != CommandErrorCode.None) throw new Exception(error.Message, error.Exception);
+	if (count != expectedResults) throw new Exception($"Expected {expectedResults} results, received {count}");
+}
 
 namespace Sample
 {

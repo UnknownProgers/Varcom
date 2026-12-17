@@ -50,10 +50,13 @@ public sealed class CommandGeneratorTests
 		var implementation = CSharpSyntaxTree.ParseText(
 			$"public partial class Owner {{ {(attributeOnDefinition ? "" : attribute)} {body} }}");
 		var compilation = CreateCompilation(definition).AddSyntaxTrees(implementation);
+		Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
 		GeneratorDriver driver = CSharpGeneratorDriver.Create(new CommandGenerator().AsSourceGenerator());
 		driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
 		var registrations = output.SyntaxTrees
 			.Single(tree => tree.FilePath.EndsWith("Varcom.Registrations.g.cs", StringComparison.Ordinal)).ToString();
+		var metadata = output.SyntaxTrees
+			.SingleOrDefault(tree => tree.FilePath.EndsWith("Varcom.Metadata.g.cs", StringComparison.Ordinal))?.ToString() ?? "";
 		if (isAsync)
 		{
 			var error = Assert.Single(diagnostics);
@@ -61,11 +64,13 @@ public sealed class CommandGeneratorTests
 			Assert.Equal(DiagnosticSeverity.Error, error.Severity);
 			Assert.Same(implementation, error.Location.SourceTree);
 			Assert.DoesNotContain("RegisterMethod(", registrations);
+			Assert.DoesNotContain("\"run\"", metadata);
 			return;
 		}
 
 		Assert.Empty(diagnostics);
 		Assert.Contains("RegisterMethod(", registrations);
+		Assert.Contains("\"run\"", metadata);
 		using var stream = new MemoryStream();
 		Assert.True(output.Emit(stream).Success);
 	}

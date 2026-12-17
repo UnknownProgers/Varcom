@@ -53,6 +53,40 @@ public sealed class LifetimeTests
 	}
 
 	[Fact]
+	public void NestedProcessorCannotReadExpiredArgumentsOrInvalidateTheOuterCall()
+	{
+		var registry = new CommandRegistry();
+		var outer = new CommandProcessor(registry);
+		var inner = new CommandProcessor(registry);
+		CommandArguments saved = default;
+		using var registration = registry.RegisterMethod(new("echo", "", [new("text", typeof(CmdString))]), args =>
+		{
+			var text = args.Get<CmdString>(0);
+			if (text.Equals("first"))
+				saved = args;
+			else if (text.Equals("outer"))
+			{
+				inner.Enqueue("echo inner");
+				AssertExpired<CmdString>(saved);
+				var result = Assert.Single(Collect(inner));
+				Assert.True(result.IsSuccess, result.Error.Message);
+				Assert.True(result.Value.Get<CmdString>().Equals("inner"));
+				Assert.Equal(1, args.Count);
+			}
+			else
+				AssertExpired<CmdString>(saved);
+
+			return CommandResult.Ok(args.Get<CmdString>(0));
+		});
+
+		outer.Enqueue("echo first; echo outer");
+		var results = Collect(outer);
+		Assert.Equal(2, results.Count);
+		Assert.All(results, result => Assert.True(result.IsSuccess, result.Error.Message));
+		Assert.True(results[1].Value.Get<CmdString>().Equals("outer"));
+	}
+
+	[Fact]
 	public void FactoryArgumentsExpireBeforeTheTypedHandlerRuns()
 	{
 		var registry = new CommandRegistry();
@@ -73,6 +107,34 @@ public sealed class LifetimeTests
 		var result = Assert.Single(Collect(processor));
 		Assert.True(result.IsSuccess);
 		Assert.Equal(6, result.Value.Get<int>());
+	}
+
+	[Fact]
+	public void ThrowingFactoryInvalidatesArgumentsBeforeTheNextFactoryCall()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		CommandArguments saved = default;
+		var failure = new Exception("Factory failed");
+		using var registration = registry.Register(Info(), args =>
+		{
+			var value = args.Get<int>(0);
+			if (value < 0)
+			{
+				saved = args;
+				throw failure;
+			}
+
+			AssertExpired<int>(saved);
+			return new Add(value);
+		}, new Handler(command => CommandResult.Ok(command.Value)));
+
+		processor.Enqueue("add -1; add 7");
+		var results = Collect(processor);
+		Assert.Equal(2, results.Count);
+		Assert.Same(failure, results[0].Error.Exception);
+		Assert.True(results[1].IsSuccess, results[1].Error.Message);
+		Assert.Equal(7, results[1].Value.Get<int>());
 	}
 
 	[Fact]
