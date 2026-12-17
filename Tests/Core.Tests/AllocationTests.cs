@@ -338,8 +338,47 @@ public sealed class AllocationTests
 		Assert.Equal(0L, allocated);
 	}
 
-	[Fact]
-	public void EnqueueAndUpdate_MixedStructBatchesAndCachedCallbackDoNotAllocate()
+	[Theory]
+	[InlineData(0, null, 4)]
+	[InlineData(128, null, 4)]
+	[InlineData(128, 1, 1)]
+	[InlineData(1, 16, 16)]
+	public void TypedQueueCapacityIsIndependentOfSharedStorage(int shared, int? typed, int expected)
+	{
+		var registry = new CommandRegistry();
+		var processor = typed.HasValue
+			? new CommandProcessor(registry, shared, typed.Value)
+			: new CommandProcessor(registry, shared);
+		var calls = 0;
+		using var binding = registry.Register(Info(), a => new Add(a.Get<int>(0)), new Handler(c =>
+		{
+			calls += c.Value;
+			return CommandResult.Ok();
+		}));
+
+		// Warm shared nodes and sequences without creating a typed queue.
+		for (var i = 0; i <= expected; i++) processor.Enqueue("add 1");
+		processor.Update();
+		processor.Enqueue(new Add(1));
+		processor.Update();
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < expected; i++) processor.Enqueue(new Add(1));
+		var atCapacity = GC.GetAllocatedBytesForCurrentThread();
+		processor.Enqueue(new Add(1));
+		var afterGrowth = GC.GetAllocatedBytesForCurrentThread();
+		processor.Update();
+
+		Assert.Equal(before, atCapacity);
+		Assert.True(afterGrowth > atCapacity);
+		Assert.Equal(2 * (expected + 1) + 1, calls);
+	}
+
+	[Theory]
+	[InlineData(0, 0)]
+	[InlineData(128, 1)]
+	[InlineData(1, 16)]
+	public void EnqueueAndUpdate_MixedStructBatchesAndCachedCallbackDoNotAllocate(int shared, int typed)
 	{
 		var registry = new CommandRegistry();
 		var sum = 0;
@@ -352,7 +391,7 @@ public sealed class AllocationTests
 			}));
 		using var second = registry.Register(new CommandInfo("wide", "", Array.Empty<CommandParameter>()),
 			_ => new WideCommand(1, 2, 3, 4, 5, 6, 7, 8, "stable"), wideHandler);
-		var processor = new CommandProcessor(registry);
+		var processor = new CommandProcessor(registry, initialCapacity: shared, initialTypedCapacity: typed);
 		Action<CommandResult> onResult = result =>
 		{
 			if (!result.IsSuccess) throw new Exception(result.Error.Message);

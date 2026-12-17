@@ -474,10 +474,22 @@ prebuilt input strings, cached delegates and allocation-free handlers and callba
 | Parsed argument values | Largest number of explicitly supplied arguments in a single valid text or prepared call during `Update` |
 | Decoding scratch space | Longest quoted name or argument that needs decoding for lookup or conversion |
 
-`initialCapacity` (default 128) sizes the execution, staging and per-type queues.
-It does not preallocate every resource. For example, one script containing 128 calls
-uses one sequence, whereas 128 separate submissions use 128 sequences. A new peak
-can allocate until the processor has grown to accommodate it.
+`initialCapacity` (default 128) sizes the shared execution queue and text staging
+buffers. Each concrete command type gets a separate queue on its first typed
+`Enqueue<TCommand>`. These queues start with `initialTypedCapacity` slots (default 4)
+and retain their grown capacity for the lifetime of the processor.
+
+Keep the per-type capacity small when most types are used rarely. For frequent
+bursts of a single type, set it to the expected batch size to avoid repeated growth
+during warmup. To restore the previous sizing behavior, pass the same value twice.
+
+```csharp
+var processor = new CommandProcessor(registry, initialCapacity: 128, initialTypedCapacity: 128);
+```
+
+Both capacities accept zero and grow on demand. Sequence storage grows independently.
+One script containing 128 calls uses one sequence, whereas 128 separate submissions
+use 128 sequences.
 
 Setup, first-use caches, buffer growth, creating input strings or public tokenizer
 results, explicit string formatting and exceptions are outside the guarantee.

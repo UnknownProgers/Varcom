@@ -9,11 +9,12 @@ using Varcom.Processing;
 namespace Varcom;
 
 /// <summary>A synchronous processor of independently waiting FIFO sequences. All operations belong to the host's game thread.</summary>
-public sealed class CommandProcessor(CommandRegistry registry, int initialCapacity = 128)
+public sealed class CommandProcessor
 {
-	private readonly CommandRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-	private readonly ExecutionQueue _executionQueue = new(initialCapacity);
-	private readonly CommandTextPreparer _textPreparer = new(initialCapacity);
+	private readonly CommandRegistry _registry;
+	private readonly ExecutionQueue _executionQueue;
+	private readonly CommandTextPreparer _textPreparer;
+	private readonly int _initialTypedCapacity;
 	private readonly ArgumentBuffer _argumentBuffer = new();
 	private readonly Dictionary<Type, ICommandBuffer> _commandBuffers = new();
 
@@ -22,6 +23,28 @@ public sealed class CommandProcessor(CommandRegistry registry, int initialCapaci
 	private CommandSequence? _currentSequence;
 	private ulong _frame;
 	private ulong _suspensionGeneration;
+
+	/// <summary>Sizes the execution queue and text staging buffers. Each typed queue starts with four slots.</summary>
+	public CommandProcessor(CommandRegistry registry, int initialCapacity = 128)
+		: this(registry, initialCapacity, initialTypedCapacity: 4)
+	{
+	}
+
+	/// <summary>Sets independent starting capacities. All buffers grow on demand.</summary>
+	/// <param name="registry">Registry used to resolve commands during Update.</param>
+	/// <param name="initialCapacity">Starting capacity of the execution queue and text staging buffers.</param>
+	/// <param name="initialTypedCapacity">Starting capacity per command type, allocated on its first typed Enqueue.</param>
+	public CommandProcessor(CommandRegistry registry, int initialCapacity, int initialTypedCapacity)
+	{
+		ArgumentNullException.ThrowIfNull(registry);
+		ArgumentOutOfRangeException.ThrowIfNegative(initialCapacity);
+		ArgumentOutOfRangeException.ThrowIfNegative(initialTypedCapacity);
+
+		_registry = registry;
+		_executionQueue = new ExecutionQueue(initialCapacity);
+		_textPreparer = new CommandTextPreparer(initialCapacity);
+		_initialTypedCapacity = initialTypedCapacity;
+	}
 
 	/// <summary>Extends the current sequence, or creates an independent sequence before pending work outside Update.</summary>
 	public void Insert(CommandInvocation command)
@@ -214,7 +237,7 @@ public sealed class CommandProcessor(CommandRegistry registry, int initialCapaci
 		var type = typeof(TCommand);
 		if (!_commandBuffers.TryGetValue(type, out var buffer))
 		{
-			buffer = new TypedCommandBuffer<TCommand>(initialCapacity);
+			buffer = new TypedCommandBuffer<TCommand>(_initialTypedCapacity);
 			_commandBuffers.Add(type, buffer);
 		}
 

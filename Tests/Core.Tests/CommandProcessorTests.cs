@@ -9,10 +9,18 @@ namespace Varcom.Tests;
 public sealed class CommandProcessorTests
 {
 	[Fact]
-	public void ConstructorValidatesCapacityAndTextConstructionWaitsForUpdate()
+	public void ConstructorRejectsNegativeCapacitiesImmediately()
 	{
 		var registry = new CommandRegistry();
-		Assert.ThrowsAny<Exception>(() => new CommandProcessor(registry, -1));
+		Assert.Throws<ArgumentOutOfRangeException>("initialCapacity", () => new CommandProcessor(registry, -1));
+		Assert.Throws<ArgumentOutOfRangeException>("initialCapacity", () => new CommandProcessor(registry, -1, 0));
+		Assert.Throws<ArgumentOutOfRangeException>("initialTypedCapacity", () => new CommandProcessor(registry, 0, -1));
+	}
+
+	[Fact]
+	public void TextConstructionWaitsForUpdate()
+	{
+		var registry = new CommandRegistry();
 		var constructions = 0;
 		using var registration = registry.Register(Info(), args =>
 		{

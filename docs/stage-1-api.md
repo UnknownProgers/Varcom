@@ -193,8 +193,10 @@ including escaped text, enums, numeric results, variable reads/writes, expected 
 metadata reads and a cached result callback formatting into Span<char>. Handlers, callbacks
 and callers remain responsible for their own allocations.
 
-The processor accepts initialCapacity (default 128), used for execution, staging and typed
-queues. First use of a typed queue, runtime cache initialization, registration and capacity
+The processor uses `initialCapacity` (default 128) for shared execution and text staging.
+The three-argument constructor also accepts `initialTypedCapacity` for each concrete
+command type. The original constructor uses four slots per type. Both capacities must
+be nonnegative. First use of a typed queue, runtime cache initialization, registration and capacity
 growth allocate. Numeric/name decoding uses processor-owned scratch space, initially 128
 characters, growing for larger decoded tokens. Text values never refer to this scratch space.
 

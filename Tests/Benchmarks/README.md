@@ -37,8 +37,9 @@ do not run tests or builds concurrently with timing measurements.
 The typed handlers all add one integer to a long counter. On the measured x64 runtime,
 SmallCommand is 4 bytes, LargeCommand is 56 bytes, and Payload128Command is 128 bytes.
 Both larger payloads include one CmdString view; setup verifies the 128-byte size. Command
-creation, text creation, registrations and capacity growth happen in setup. The default
-capacity is 128; the 256-command case warms the grown buffers before measurement.
+creation, text creation, registrations and capacity growth happen in setup. The shared
+queue starts with 128 slots and each typed queue starts with four. Setup exercises
+each batch size before measurement so the buffers can grow.
 
 Inputs are constant/prebuilt strings. Measurements exclude input construction, cold start,
 registration, capacity growth and application work beyond the fixture handlers. They do
