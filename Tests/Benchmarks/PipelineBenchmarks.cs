@@ -1,7 +1,8 @@
 using System;
-using System.Runtime.CompilerServices;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
+using Varcom.Contracts;
 using Varcom.Generated.Assembly_Benchmarks;
 
 namespace Varcom.Benchmarks;
@@ -17,13 +18,15 @@ public class PipelineBenchmarks
 	private IDisposable _largeRegistration = null!;
 	private IDisposable _payload128Registration = null!;
 	private string _sequence = null!;
+	private CommandInvocation[] _prepared = null!;
 	private readonly SmallCommand _smallCommand = new(1);
 	private readonly LargeCommand _largeCommand = new(1, 2, 3, 4, 5, 6, 7, 8, "stable");
 
 	private readonly Payload128Command _payload128Command = new(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
 		22, 23, 24, 25, 26, "stable");
 
-	[Params(1, 32, 128, 256)] public int BatchSize { get; set; }
+	public static int[] BatchSizes => [1, 32, 128, 256, 4096];
+	[ParamsSource(nameof(BatchSizes))] public int BatchSize { get; set; }
 
 	[GlobalSetup]
 	public void Setup()
@@ -37,14 +40,26 @@ public class PipelineBenchmarks
 		_payload128Registration = registry.Register(_payload128);
 		_processor = new CommandProcessor(registry);
 		_sequence = string.Join("; ", Enumerable.Repeat("small 1", BatchSize));
-		TypedSmall();
-		TypedLarge();
-		Typed128();
-		TextIndividual();
-		TextSequence();
-		if (_small.Sum != 3L * BatchSize || _large.Sum != BatchSize || _payload128.Sum != BatchSize ||
-		    Unsafe.SizeOf<Payload128Command>() != 128)
-			throw new InvalidOperationException("Benchmark commands did not execute the expected work.");
+		_prepared = new CommandInvocation[BatchSize];
+		Array.Fill(_prepared, BenchmarkInput.Prepare("small 1"));
+		if (Unsafe.SizeOf<Payload128Command>() != 128)
+			throw new InvalidOperationException("Unexpected payload size.");
+
+		Check(TypedSmall, _small.Sum);
+		Check(TypedLarge, _large.Sum);
+		Check(Typed128, _payload128.Sum);
+		Check(TextIndividual, _small.Sum);
+		Check(PreparedIndividual, _small.Sum);
+		Check(TextSequence, _small.Sum);
+		Check(PreparedSequence, _small.Sum);
+		Check(InsertTextSequence, _small.Sum);
+		Check(InsertPreparedSequence, _small.Sum);
+	}
+
+	private void Check(Func<long> run, long before)
+	{
+		if (run() - before != BatchSize)
+			throw new InvalidOperationException($"{run.Method.Name} did not execute the expected batch.");
 	}
 
 	[Benchmark(Baseline = true)]
@@ -80,9 +95,41 @@ public class PipelineBenchmarks
 	}
 
 	[Benchmark]
+	public long PreparedIndividual()
+	{
+		foreach (var command in _prepared) _processor.Enqueue(command);
+		_processor.Update();
+		return _small.Sum;
+	}
+
+	[Benchmark]
 	public long TextSequence()
 	{
 		_processor.Enqueue(_sequence);
+		_processor.Update();
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long PreparedSequence()
+	{
+		_processor.Enqueue(_prepared);
+		_processor.Update();
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long InsertTextSequence()
+	{
+		_processor.Insert(_sequence);
+		_processor.Update();
+		return _small.Sum;
+	}
+
+	[Benchmark]
+	public long InsertPreparedSequence()
+	{
+		_processor.Insert(_prepared);
 		_processor.Update();
 		return _small.Sum;
 	}

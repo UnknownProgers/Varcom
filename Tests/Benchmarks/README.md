@@ -10,7 +10,13 @@ Run from the repository root in Release:
 # Verify all setups and expected handler work without running timing measurements.
 dotnet run --project Tests/Benchmarks/Benchmarks.csproj -c Release -- --verify
 
-# Initial survey; use the default job below before drawing conclusions about small differences.
+# Exercise all parameter combinations in BenchmarkDotNet processes. Use Dry for validation only.
+dotnet run --project Tests/Benchmarks/Benchmarks.csproj -c Release -- --job Dry --filter '*'
+
+# Short survey of first-use allocations and pending waits.
+dotnet run --project Tests/Benchmarks/Benchmarks.csproj -c Release -- --job Short --filter '*TypedCapacityBenchmarks*' '*WaitingBenchmarks*'
+
+# Initial survey of the entire suite.
 dotnet run --project Tests/Benchmarks/Benchmarks.csproj -c Release -- --job short --filter '*'
 
 # Adaptive default job for a focused follow-up.
@@ -23,30 +29,32 @@ do not run tests or builds concurrently with timing measurements.
 
 ## What is measured
 
-- PipelineBenchmarks: one complete enqueue/drain batch. BatchSize is 1, 32, 128 or 256.
-  Compare typed 4/56/128-byte payloads, individual text submissions and one prebuilt text
-  sequence containing the same commands. **Mean is time per batch, not per command.**
-  Divide by BatchSize to report average cost per command, including its share of Update.
-- OperationBenchmarks: one operation per invocation. All text cases include Enqueue and
-  Update; immediate variable reads do not use the queue. Queued variable reads consume
-  the result through a cached callback, while the other methods observe owner state.
-  The eight explicit/default argument cases perform the same handler arithmetic.
-- RegistryBenchmarks: one text submission and Update with 1, 128 or 1024 registered
-  methods. The target name and executed work stay the same for every registry size.
+| Class | Work per benchmark invocation |
+|---|---|
+| `PipelineBenchmarks` | Submit 1, 32, 128, 256 or 4096 calls and drain them with one Update. Compare typed payloads, individual submissions and single sequences. Text and prepared sequences support both Enqueue and Insert. |
+| `ArgumentBenchmarks` | Submit a string or the corresponding prepared invocation and run Update with a cached result callback. Cases cover 0, 1, 8 and 32 integers, embedded quotes, an enum, defaults and invalid, missing or extra arguments. |
+| `OperationBenchmarks` | Measure an empty Update, a method, a variable read or write, escaping or eight arguments. Immediate reads bypass the queue. WaitOneFrame and SuspendAndResume each submit one two-command script and run two updates. |
+| `RegistryBenchmarks` | Submit the same text and run Update with 1, 128 or 1024 registered methods. |
+| `WaitingBenchmarks` | Run an idle Update or enqueue one prepared call and run Update behind 0, 100, 1000, 10000 or 50000 suspended sequences. Each has a pending continuation. Cleanup checks that all continuations stayed blocked, then resumes and drains them. |
+| `TypedCapacityBenchmarks` | Construct a fresh processor and drain the first batch with 128 shared slots and either 4 or 128 slots per type. Compare one submission of each of three types with a burst of 128 large commands of the same type. |
+
+Pipeline timings are **per batch**. Divide by BatchSize for an average per command,
+including its share of Update. Individual submissions create independent sequences.
+The prepared batch repeats one immutable invocation. Insert runs outside Update with
+an empty queue. Preparation of input strings and tokenized calls is outside the measurement.
 
 The typed handlers all add one integer to a long counter. On the measured x64 runtime,
 SmallCommand is 4 bytes, LargeCommand is 56 bytes, and Payload128Command is 128 bytes.
-Both larger payloads include one CmdString view; setup verifies the 128-byte size. Command
-creation, text creation, registrations and capacity growth happen in setup. The shared
-queue starts with 128 slots and each typed queue starts with four. Setup exercises
-each batch size before measurement so the buffers can grow.
+Both larger payloads include one CmdString view. Setup verifies the 128-byte size.
+Registrations happen in setup. Only TypedCapacityBenchmarks includes processor construction
+and first-use queue growth. Compare the same method across capacities. Allocated bytes
+include replaced arrays and other processor storage. They do not measure retained memory.
+The other benchmarks warm the paths they measure.
 
-Inputs are constant/prebuilt strings. Measurements exclude input construction, cold start,
-registration, capacity growth and application work beyond the fixture handlers. They do
-not measure isolated Enqueue versus isolated Update, engine frame cost, network latency
-or thread safety. Results are machine/runtime-specific; ShortRun has limited statistical
-precision. Inspect Mean, Error and StdDev, not just ratios. MemoryDiagnoser complements
-the exact GC-allocation regression checks in Core.Tests.
+Results depend on the machine and runtime. ShortRun has limited statistical precision.
+Inspect Mean, Error and StdDev before interpreting small differences. Check the executed
+benchmark count and any reported issues, since a failed generated build can produce an
+empty report.
 
 Enqueue tokenizes text. During Update the processor resolves the current binding and
 parses each supplied argument once. The explicit/default comparison includes tokenization,
@@ -55,6 +63,26 @@ conversion, access to parsed values or defaults, and buffer cleanup.
 BenchmarkDotNet references:
 [Running benchmarks](https://benchmarkdotnet.org/articles/guides/how-to-run.html),
 [Jobs and accuracy](https://benchmarkdotnet.org/articles/configs/jobs.html).
+
+## Warmed batch allocation diagnostics
+
+Run the Release binary directly to keep build messages out of the CSV files.
+
+```sh
+dotnet build Tests/Benchmarks/Benchmarks.csproj -c Release
+bench=Tests/Benchmarks/bin/Release/net8.0/Benchmarks.dll
+DOTNET_PROCESSOR_COUNT=1 dotnet "$bench" --allocations > allocations-1.csv
+DOTNET_PROCESSOR_COUNT=16 dotnet "$bench" --allocations > allocations-16.csv
+```
+
+Each row covers 50 warmup batches followed by 100 measured batches of one size
+(1, 32, 64, 128, 256, 512, 1024 or 4096). The runner checks the handler sum for each
+measured batch. AllocatedBytes is the total change in `GC.GetAllocatedBytesForCurrentThread()`
+over those 100 batches. ProcessorCount reports the logical processor count visible to
+.NET. The runner is single-threaded in both configurations.
+
+This command reports allocations for inspection. Run the tests filtered by
+`Category=Allocations` in Core.Tests for strict assertions on warmed execution.
 
 ## Diagnostic Enqueue / Update split
 

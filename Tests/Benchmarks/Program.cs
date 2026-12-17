@@ -3,6 +3,12 @@ using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Running;
 using Varcom.Benchmarks;
 
+if (args.Length == 1 && args[0] == "--allocations")
+{
+	BatchAllocationMeasurement.Run();
+	return;
+}
+
 if (args.Length == 1 && args[0] == "--phases")
 {
 	ArgumentPhaseMeasurement.Run();
@@ -11,9 +17,30 @@ if (args.Length == 1 && args[0] == "--phases")
 
 if (args.Length == 1 && args[0] == "--verify")
 {
-	foreach (var size in new[] { 1, 32, 128, 256 })
+	foreach (var size in PipelineBenchmarks.BatchSizes)
 	{
 		var benchmark = new PipelineBenchmarks { BatchSize = size };
+		benchmark.Setup();
+		benchmark.Cleanup();
+	}
+
+	foreach (var input in Enum.GetValues<ArgumentCase>())
+	{
+		var benchmark = new ArgumentBenchmarks { Input = input };
+		benchmark.Setup();
+		benchmark.Cleanup();
+	}
+
+	foreach (var count in WaitingBenchmarks.Counts)
+	{
+		var benchmark = new WaitingBenchmarks { Waiting = count };
+		benchmark.Setup();
+		benchmark.Cleanup();
+	}
+
+	foreach (var capacity in TypedCapacityBenchmarks.Capacities)
+	{
+		var benchmark = new TypedCapacityBenchmarks { TypedCapacity = capacity };
 		benchmark.Setup();
 		benchmark.Cleanup();
 	}
