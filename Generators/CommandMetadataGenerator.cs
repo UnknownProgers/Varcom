@@ -1,8 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Varcom.Generators;
 
@@ -25,45 +23,38 @@ internal sealed class CommandMetadataGenerator(string assembly)
 		if (_entries.ContainsKey(symbol)) return;
 		var owner = symbol is INamedTypeSymbol type ? type : symbol.ContainingType;
 		var ownerType = $"typeof({owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)})";
-		var formattedInfo = FormatExpression(SyntaxFactory.ParseExpression(info), 4);
-		var formattedVariable = FormatExpression(SyntaxFactory.ParseExpression(variable), 4);
 		_entries.Add(symbol, $$"""
 		                               if (!registry.ContainsMetadata({{ownerType}}, {{memberId}}))
 		                               {
 		                                   registry.AddMetadata(
 		                                       {{ownerType}},
 		                                       {{memberId}},
-		                                       {{formattedInfo}},
-		                                       {{formattedVariable}});
+		                                       {{info}},
+		                                       {{variable}});
 		                               }
 		                       """);
 	}
 
-	private static string FormatExpression(ExpressionSyntax expression, int depth)
+	internal static string Info(string name, string description, params string[] parameters)
 	{
-		switch (expression)
-		{
-			case ObjectCreationExpressionSyntax { ArgumentList: { } arguments } creation:
-				return $"new {creation.Type}" + FormatArguments(arguments, depth);
-			case ArrayCreationExpressionSyntax { Initializer: { } initializer } array:
-				if (initializer.Expressions.Count == 0) return $"new {array.Type} {{ }}";
-				var items = string.Join(",\n", initializer.Expressions.Select(item =>
-					Indent(depth + 1) + FormatExpression(item, depth + 1)));
-				return $"new {array.Type}\n{Indent(depth)}{{\n{items}\n{Indent(depth)}}}";
-			default:
-				return expression.ToString();
-		}
+		const string array = "new global::Varcom.Contracts.CommandParameter[]";
+		var items = parameters.Length == 0 ? array + " { }" : array + Indent(5) + FormatList(5, "{", parameters, "}");
+		return "new global::Varcom.Contracts.CommandInfo" + FormatList(4, "(", [name, description, items], ")");
 	}
 
-	private static string FormatArguments(ArgumentListSyntax arguments, int depth)
+	internal static string Parameter(params string[] arguments) =>
+		"new global::Varcom.Contracts.CommandParameter" + FormatList(6, "(", arguments, ")");
+
+	internal static string VariableInfo(string name, string description, string type, string readOnly) =>
+		"new global::Varcom.Contracts.VariableInfo" + FormatList(4, "(", [name, description, type, readOnly], ")");
+
+	private static string FormatList(int depth, string open, string[] items, string close)
 	{
-		if (arguments.Arguments.Count == 0) return "()";
-		var items = string.Join(",\n", arguments.Arguments.Select(argument =>
-			Indent(depth + 1) + FormatExpression(argument.Expression, depth + 1)));
-		return $"(\n{items}\n{Indent(depth)})";
+		var next = Indent(depth + 1);
+		return open + next + string.Join("," + next, items) + Indent(depth) + close;
 	}
 
-	private static string Indent(int depth) => new(' ', depth * 4);
+	private static string Indent(int depth) => "\n" + new string(' ', depth * 4);
 
 	internal void Emit(SourceProductionContext context, Compilation compilation)
 	{

@@ -21,6 +21,31 @@ public sealed class CommandMetadataGeneratorTests
 		.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
 	[Fact]
+	public void MetadataPreservesEscapedDescriptionsAndOptionalValues()
+	{
+		var assembly = Load("""
+		                    using Varcom;
+		                    public class Settings
+		                    {
+		                        [Cmd("set", "Use \"x\", then\n{y}")]
+		                        public void Set(int x = -2, bool enabled = true) { }
+		                        [Var("path", "C:\\data, (local)")] public int Path => 0;
+		                    }
+		                    [CmdModule] public partial class Commands { }
+		                    """);
+		var registry = new CommandRegistry();
+		GenerateMetadata(assembly, registry);
+		var entries = registry.GetMetadata();
+		var command = Assert.Single(entries, e => e.Info.Name == "set").Info;
+		Assert.Equal("Use \"x\", then\n{y}", command.Description);
+		Assert.Equal(-2, command.Parameters[0].DefaultValue);
+		Assert.Equal(true, command.Parameters[1].DefaultValue);
+		var variable = Assert.Single(entries, e => e.Info.Name == "path");
+		Assert.Equal(@"C:\data, (local)", variable.Info.Description);
+		Assert.Equal(variable.Info.Description, variable.Variable!.Description);
+	}
+
+	[Fact]
 	public void MetadataIdsFollowAllRoslynMembersIncludingImplicitOnes()
 	{
 		const string source = """

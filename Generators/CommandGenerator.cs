@@ -232,14 +232,16 @@ public sealed class CommandGenerator : IIncrementalGenerator
 
 		var access = "owner.@" + member.Name;
 		var setter = readOnly ? "" : $", value => {{ {access} = value; return global::Varcom.Contracts.CommandResult.Ok(); }}";
+		var name = Text(attr, 0);
 		var description = Text(attr, 1);
-		var variable =
-			$"new global::Varcom.Contracts.VariableInfo({Text(attr, 0)}, {description}, typeof({Type(type)}), {readOnly.ToString().ToLowerInvariant()})";
-		var info =
-			$"new global::Varcom.Contracts.CommandInfo({Text(attr, 0)}, {description}, new global::Varcom.Contracts.CommandParameter[] {{ new global::Varcom.Contracts.CommandParameter(\"value\", typeof({Type(type)}), true) }})";
+		var valueType = $"typeof({Type(type)})";
+		var isReadOnly = readOnly ? "true" : "false";
+		var variable = CommandMetadataGenerator.VariableInfo(name, description, valueType, isReadOnly);
+		var info = CommandMetadataGenerator.Info(name, description,
+			CommandMetadataGenerator.Parameter(Literal("value"), valueType, "true"));
 		metadata.Variable(member, memberId, info, variable);
 		var variableInfo =
-			$"new global::Varcom.Contracts.VariableInfo({Text(attr, 0)}, {Literal("")}, typeof({Type(type)}), {readOnly.ToString().ToLowerInvariant()})";
+			$"new global::Varcom.Contracts.VariableInfo({name}, {Literal("")}, {valueType}, {isReadOnly})";
 		registrations.Add($"registry.RegisterVariable<{Type(type)}>({variableInfo}, () => {access}{setter})");
 		return true;
 	}
@@ -262,17 +264,22 @@ public sealed class CommandGenerator : IIncrementalGenerator
 		                                                   or SpecialType.System_Single
 		                                                   or SpecialType.System_Double;
 
-	private static string Info(AttributeData attr, IParameterSymbol[] parameters, bool metadata) =>
-		$"new global::Varcom.Contracts.CommandInfo("
-		+ $"{Text(attr, 0)}, {(metadata ? Text(attr, 1) : Literal(""))}, new global::Varcom.Contracts.CommandParameter[] "
-		+ $"{{ {string.Join(", ", parameters.Select(p => Parameter(p, metadata)))} }})";
-
-	private static string Parameter(IParameterSymbol parameter, bool metadata)
+	private static string Info(AttributeData attr, IParameterSymbol[] parameters, bool metadata)
 	{
-		var arguments = $"{parameter.HasExplicitDefaultValue.ToString().ToLowerInvariant()}, {Default(parameter)}";
-		return metadata
-			? $"new global::Varcom.Contracts.CommandParameter({Literal(parameter.Name)}, typeof({Type(parameter.Type)}), {arguments})"
-			: $"global::Varcom.Contracts.CommandParameter.Create<{Type(parameter.Type)}>({Literal(parameter.Name)}, {arguments})";
+		var name = Text(attr, 0);
+		if (metadata)
+			return CommandMetadataGenerator.Info(name, Text(attr, 1), parameters.Select(p =>
+				CommandMetadataGenerator.Parameter(Literal(p.Name), $"typeof({Type(p.Type)})",
+					p.HasExplicitDefaultValue ? "true" : "false", Default(p))).ToArray());
+
+		return $"new global::Varcom.Contracts.CommandInfo({name}, {Literal("")}, new global::Varcom.Contracts.CommandParameter[] "
+		       + $"{{ {string.Join(", ", parameters.Select(Parameter))} }})";
+	}
+
+	private static string Parameter(IParameterSymbol parameter)
+	{
+		var optional = parameter.HasExplicitDefaultValue ? "true" : "false";
+		return $"global::Varcom.Contracts.CommandParameter.Create<{Type(parameter.Type)}>({Literal(parameter.Name)}, {optional}, {Default(parameter)})";
 	}
 
 	private static string Arguments(IParameterSymbol[] parameters) =>
