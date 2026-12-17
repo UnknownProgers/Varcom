@@ -110,7 +110,17 @@ internal sealed class ExecutionQueue(int capacity)
 		sequence.InsertionTail = -1;
 	}
 
-	internal void Remove(CommandSequence sequence)
+	internal void MoveToEnd(CommandSequence sequence)
+	{
+		if (sequence == Last) return;
+		Unlink(sequence);
+		sequence.Previous = Last;
+		sequence.Next = null;
+		Last!.Next = sequence;
+		Last = sequence;
+	}
+
+	private void Unlink(CommandSequence sequence)
 	{
 		if (sequence.Previous == null)
 			First = sequence.Next;
@@ -121,7 +131,11 @@ internal sealed class ExecutionQueue(int capacity)
 			Last = sequence.Previous;
 		else
 			sequence.Next.Previous = sequence.Previous;
+	}
 
+	internal void Remove(CommandSequence sequence)
+	{
+		Unlink(sequence);
 		sequence.Previous = null;
 		sequence.Next = _freeSequences;
 		sequence.InsertionTail = -1;

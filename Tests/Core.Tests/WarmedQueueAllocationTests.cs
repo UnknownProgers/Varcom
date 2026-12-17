@@ -10,6 +10,27 @@ namespace Varcom.Tests;
 public sealed class WarmedQueueAllocationTests
 {
 	[Fact]
+	public void LimitedUpdatesReusePartiallyExecutedSequences()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		var order = 0;
+		using var binding = registry.Register(Info(), a => new Add(a.Get<int>(0)), new Handler(c =>
+		{
+			order = order * 10 + c.Value;
+			return CommandResult.Ok();
+		}));
+
+		CheckWarmedLoop(() =>
+		{
+			order = 0;
+			processor.Enqueue("add 1; add 3");
+			processor.Enqueue(new Add(2));
+			return processor.UpdateLimited(1) == 1 && processor.UpdateLimited(2) == 2 && order == 123;
+		});
+	}
+
+	[Fact]
 	public void QueueStatsDoNotAllocateOrChangePendingWork()
 	{
 		var processor = new CommandProcessor(new CommandRegistry(), initialCapacity: 0);

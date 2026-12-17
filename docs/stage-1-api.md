@@ -250,7 +250,9 @@ Bindings have no reference to processor queues. Text is tokenized at acceptance.
 Update, validation parses each supplied argument once into a reusable processor buffer.
 Get<T> reads the parsed value or the registered default. The processor clears the used
 slots even when validation fails or a delegate throws. Reflection is limited to setup
-for manually declared enum parameter metadata. WaitFrames and external suspension pause the entire queue; no per-update budget is introduced.
+for manually declared enum parameter metadata. WaitFrames and external suspension pause
+one sequence. Update drains ready work without a limit. UpdateLimited accepts a positive
+command limit and moves the unfinished sequence to the back when the limit is reached.
 
 ## Test organization
 

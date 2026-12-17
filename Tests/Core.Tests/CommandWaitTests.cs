@@ -9,6 +9,83 @@ namespace Varcom.Tests;
 public sealed class CommandWaitTests
 {
 	[Fact]
+	public void LimitedUpdateYieldsASelfInsertingScriptToOtherSequences()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var calls = 0;
+		using var loop = fixture.Registry.RegisterMethod(new("loop", "", []), _ =>
+		{
+			// Bound the fixture even if the processor stops enforcing the limit.
+			if (++calls < 100) processor.Insert("loop");
+			return CommandResult.Ok();
+		});
+		processor.Enqueue("loop; add 9");
+		processor.Enqueue(new Add(1));
+		processor.Enqueue(new Add(2));
+		Assert.Equal(3, processor.UpdateLimited(3));
+		Assert.Equal(3, calls);
+		Assert.Equal(4, processor.GetQueueStats().PendingCommands);
+		Assert.Equal(2, processor.UpdateLimited(2));
+		Assert.Equal(new[] { 1, 2 }, fixture.Seen);
+		Assert.Equal(1, processor.UpdateLimited(1));
+		Assert.Equal(4, calls);
+		processor.ClearPending();
+		Assert.Equal(0, processor.UpdateLimited(1));
+	}
+
+	[Fact]
+	public void LimitedUpdateCountsErrorsAndPreservesCallbackInsertOrder()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		var results = new List<CommandResult>();
+		processor.Enqueue("missing; add bad; add 4");
+		Assert.Equal(2, processor.UpdateLimited(2, result =>
+		{
+			results.Add(result);
+			if (results.Count != 2) return;
+			processor.Insert("add 1; add 2");
+			processor.Insert("add 3");
+		}));
+		Assert.Equal(CommandErrorCode.UnknownCommand, results[0].Error.Code);
+		Assert.Equal(CommandErrorCode.InvalidArguments, results[1].Error.Code);
+		Assert.Empty(fixture.Seen);
+		Assert.Equal(1, processor.UpdateLimited(1));
+		Assert.Equal(3, processor.UpdateLimited(10));
+		Assert.Equal(new[] { 1, 2, 3, 4 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void LimitedUpdateAdvancesOneFrameAndSkipsWaitingSequencesForFree()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		processor.Enqueue("wait 2; add 2");
+		Assert.Equal(1, processor.UpdateLimited(1));
+		Assert.Throws<ArgumentOutOfRangeException>(() => processor.UpdateLimited(0));
+		Assert.Throws<ArgumentOutOfRangeException>(() => processor.UpdateLimited(-1));
+		processor.Enqueue(new Add(1));
+		Assert.Equal(1, processor.UpdateLimited(1));
+		Assert.Equal(new[] { 1 }, fixture.Seen);
+		processor.Update();
+		Assert.Equal(new[] { 1, 2 }, fixture.Seen);
+	}
+
+	[Fact]
+	public void LimitedUpdateHonorsDeferredEnqueueAndRecoversFromCallbackFailure()
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		processor.Enqueue(new Add(1));
+		Assert.Equal(1, processor.UpdateLimited(10, _ => processor.Enqueue("add 2; add 3")));
+		Assert.Equal(new[] { 1 }, fixture.Seen);
+		Assert.Throws<InvalidOperationException>(() => processor.UpdateLimited(1, _ => processor.Update()));
+		Assert.Equal(1, processor.UpdateLimited(10));
+		Assert.Equal(new[] { 1, 2, 3 }, fixture.Seen);
+	}
+
+	[Fact]
 	public void QueueStatsDistinguishExternalSignalsFromFrameDelays()
 	{
 		using var fixture = new Fixture();

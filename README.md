@@ -295,11 +295,32 @@ rentals for any array size can allocate, even when the execution queue has enoug
 Public CommandTokenizer invocations own separate arrays and can be queued repeatedly
 without allocations within queue capacity. Tokenization through that public API and
 loading text can allocate.
-No per-update budget or recursion limit is imposed.
+
+## Limiting work per frame
+
+`Update()` drains ready work without a limit. A script that repeatedly inserts
+itself can keep that call running indefinitely. Use `UpdateLimited` in the game
+loop to bound the number of commands attempted per frame.
+
+```csharp
+int executed = processor.UpdateLimited(maxCommands: 100);
+```
+
+The limit must be positive. Each attempted call counts once, including failures and
+commands inserted during execution. Skipping a waiting sequence costs no commands.
+The method returns the number attempted. Use `GetQueueStats()` to check for remaining
+work. The limit cannot interrupt a slow handler or callback and does not bound elapsed time.
+
+When the limit is reached, the unfinished sequence moves to the back of the queue.
+This lets other sequences progress even when a script keeps inserting itself.
+For example, with `Enqueue("a; b")` followed by `Enqueue("c")`, a limit of one
+per frame produces `a`, `c`, `b`. Order within each sequence is preserved.
+The application still needs to stop a cyclic script if it should no longer run.
 
 ## Waiting for frames or application readiness
 
-There is one `Update(callback)` method. Varcom has no clock or tick input.
+Both `Update(callback)` and `UpdateLimited(maxCommands, callback)` advance one frame
+per call. Varcom has no clock or tick input.
 An application handler requests `processor.WaitFrames(count)` and returns its result:
 
 ```csharp

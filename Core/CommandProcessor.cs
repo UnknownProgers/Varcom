@@ -270,11 +270,22 @@ public sealed class CommandProcessor
 	/// Advances one frame and executes ready sequences in submission order. Handler Enqueue calls wait for the next Update.
 	/// Callback exceptions preserve pending work and waits. Insert extends the current sequence.
 	/// </summary>
-	public void Update(Action<CommandResult>? onCompleted = null)
+	public void Update(Action<CommandResult>? onCompleted = null) => UpdateCore(0, onCompleted);
+
+	/// <summary>Advances one frame and returns the number of attempted calls, including failures.
+	/// When the positive limit is reached, the unfinished sequence moves behind other pending work.</summary>
+	public int UpdateLimited(int maxCommands, Action<CommandResult>? onCompleted = null)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCommands);
+		return UpdateCore(maxCommands, onCompleted);
+	}
+
+	private int UpdateCore(int maxCommands, Action<CommandResult>? onCompleted)
 	{
 		if (_updating)
 			throw new InvalidOperationException("Reentrant Update is not supported.");
 
+		var remaining = maxCommands;
 		_frame++;
 		_updateBoundary = _executionQueue.Last;
 		var sequence = _executionQueue.First;
@@ -295,6 +306,13 @@ public sealed class CommandProcessor
 						sequence.InsertionTail = -1;
 						var result = Execute(invocation);
 						onCompleted?.Invoke(result);
+						if (maxCommands != 0 && --remaining == 0)
+						{
+							// Yield only between calls. EndSequence in finally handles completion or cancellation.
+							if (sequence.Head >= 0 && !_cancelCurrent)
+								_executionQueue.MoveToEnd(sequence);
+							return maxCommands;
+						}
 					}
 				}
 
@@ -303,6 +321,8 @@ public sealed class CommandProcessor
 				if (_currentSequence != null) EndSequence();
 				sequence = next;
 			}
+
+			return maxCommands - remaining;
 		}
 		finally
 		{
