@@ -335,22 +335,44 @@ WaitFrames and Suspend require a currently executing command or its completion c
 outside execution they return ExecutionFailed because there is no current sequence.
 A trailing wait has no continuation to delay and does not affect future submissions.
 
-For conditions such as level readiness, the application owns observation and signaling:
+For a shared event such as level readiness, keep one token per waiting sequence.
+This example uses one `WaitCommands` instance per level. The application calls
+`SignalReady()` on the game thread once the level is ready.
 
 ```csharp
-// In an application handler, when the level is not ready:
-var result = processor.Suspend(out var token);
-if (result.IsSuccess) pending = token;
-// Return result from the handler.
+public sealed class WaitCommands(CommandProcessor processor)
+{
+    private readonly List<CommandSuspension> _pending = [];
+    private bool _ready;
 
-// Later, after the application observes readiness, on the same game thread:
-processor.Resume(pending); // Returns true only for that active suspension.
-// The continuation becomes eligible on the next processor.Update().
+    [Cmd("wait_ready")]
+    public CommandResult WaitReady()
+    {
+        if (_ready) return CommandResult.Ok();
+
+        var result = processor.Suspend(out var token);
+        if (result.IsSuccess) _pending.Add(token);
+        return result;
+    }
+
+    public void SignalReady()
+    {
+        _ready = true;
+        foreach (var token in _pending)
+            processor.Resume(token);
+        _pending.Clear();
+    }
+}
 ```
 
-Check readiness before suspending if the condition may already hold. Each sequence may have
-one active wait; conflicting Suspend or WaitFrames requests return ExecutionFailed without
-replacing it. Different sequences can wait independently, including separate external signals.
+The pending list uses `System.Collections.Generic` and may allocate when it grows.
+Each active continuation becomes eligible on the next Update. A trailing `wait_ready`
+leaves a stale token that Resume safely ignores. Later calls to `wait_ready` on this
+instance return immediately. Use separate token lists for independent events.
+
+Each sequence may have one active wait. Conflicting Suspend or WaitFrames requests return
+ExecutionFailed without replacing it. Different sequences can wait independently, including
+separate external signals.
 A failed Suspend outputs a default token. Default, foreign, stale and duplicate signals return
 false; completing a sequence invalidates its token even when its storage is reused.
 Resume never executes inline or later in the same Update that delivered the signal.

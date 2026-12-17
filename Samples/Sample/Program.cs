@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Sample;
 using Varcom;
 using Varcom.Contracts;
@@ -28,14 +29,22 @@ processor.Update();
 if (inventory.Count != 3) throw new Exception("Wait did not resume at its target update");
 
 processor.Enqueue("wait_ready; give medkit 1");
+processor.Enqueue("wait_ready; give medkit 2");
+processor.Enqueue("wait_ready"); // No continuation, so this token expires before the signal.
 processor.Update();
 processor.Update();
 if (inventory.Count != 3) throw new Exception("External suspension resumed without a signal");
-// Application readiness event, delivered on the same game thread:
-processor.Resume(waits.Pending);
-processor.Update();
-if (inventory.Count != 4) throw new Exception("External suspension did not resume");
 
+// The application signals readiness on the same game thread.
+waits.SignalReady();
+if (inventory.Count != 3) throw new Exception("Signaling readiness executed commands inline");
+processor.Update();
+if (inventory.Count != 6) throw new Exception("Both sequences should resume on the next update");
+
+waits.SignalReady(); // A repeated signal has no effect.
+processor.Enqueue("wait_ready; give medkit 1");
+processor.Update();
+if (inventory.Count != 7) throw new Exception("Commands submitted after readiness should run without waiting");
 
 namespace Sample
 {
@@ -49,14 +58,25 @@ namespace Sample
 
 	public sealed class WaitCommands(CommandProcessor processor)
 	{
-		public CommandSuspension Pending { get; private set; }
+		private readonly List<CommandSuspension> _pending = [];
+		private bool _ready;
 
 		[Cmd("wait_ready", "Pause until the application signals readiness")]
 		public CommandResult WaitReady()
 		{
-			var result = processor.Suspend(out var pending);
-			if (result.IsSuccess) Pending = pending;
+			if (_ready) return CommandResult.Ok();
+
+			var result = processor.Suspend(out var token);
+			if (result.IsSuccess) _pending.Add(token);
 			return result;
+		}
+
+		public void SignalReady()
+		{
+			_ready = true;
+			foreach (var token in _pending)
+				processor.Resume(token);
+			_pending.Clear();
 		}
 
 		[Cmd("wait_frames", "Pause command execution for processor frames")]
