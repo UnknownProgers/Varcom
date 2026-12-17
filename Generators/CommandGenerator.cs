@@ -159,11 +159,18 @@ public sealed class CommandGenerator : IIncrementalGenerator
 	private static bool AddMethod(SourceProductionContext context, IMethodSymbol method, AttributeData attr, List<string> registrations,
 		CommandMetadataGenerator metadata)
 	{
-		if (method.DeclaredAccessibility != Accessibility.Public || method.IsGenericMethod || method.IsAsync ||
+		var implementation = method.PartialImplementationPart ?? method;
+		if (implementation.IsAsync)
+		{
+			Report(context, implementation, "Cmd methods must be synchronous. Async implementations are not supported.");
+			return false;
+		}
+
+		if (method.DeclaredAccessibility != Accessibility.Public || method.IsGenericMethod ||
 		    method.MethodKind != MethodKind.Ordinary || method.ReturnsByRef || method.ReturnsByRefReadonly ||
 		    !method.ReturnsVoid && method.ReturnType.ToDisplayString() != "Varcom.Contracts.CommandResult")
 		{
-			Report(context, method, "Cmd methods must be public synchronous non-generic methods returning void or CommandResult.");
+			Report(context, method, "Cmd methods must be public non-generic methods returning void or CommandResult.");
 			return false;
 		}
 

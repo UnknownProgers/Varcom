@@ -36,6 +36,41 @@ public sealed class CommandGeneratorTests
 	}
 
 	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(false, false)]
+	public void PartialCommandChecksImplementationRegardlessOfAttributeLocation(bool attributeOnDefinition, bool isAsync)
+	{
+		const string attribute = "[Varcom.Cmd(\"run\")]";
+		var definition = $"public partial class Owner {{ {(attributeOnDefinition ? attribute : "")} public partial void Run(); }}";
+		var body = isAsync
+			? "public async partial void Run() { await System.Threading.Tasks.Task.Yield(); }"
+			: "public partial void Run() { }";
+		var implementation = CSharpSyntaxTree.ParseText(
+			$"public partial class Owner {{ {(attributeOnDefinition ? "" : attribute)} {body} }}");
+		var compilation = CreateCompilation(definition).AddSyntaxTrees(implementation);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new CommandGenerator().AsSourceGenerator());
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+		var registrations = output.SyntaxTrees
+			.Single(tree => tree.FilePath.EndsWith("Varcom.Registrations.g.cs", StringComparison.Ordinal)).ToString();
+		if (isAsync)
+		{
+			var error = Assert.Single(diagnostics);
+			Assert.Equal("VARCOM001", error.Id);
+			Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+			Assert.Same(implementation, error.Location.SourceTree);
+			Assert.DoesNotContain("RegisterMethod(", registrations);
+			return;
+		}
+
+		Assert.Empty(diagnostics);
+		Assert.Contains("RegisterMethod(", registrations);
+		using var stream = new MemoryStream();
+		Assert.True(output.Emit(stream).Success);
+	}
+
+	[Theory]
 	[MemberData(nameof(InvalidCommandUses))]
 	public void Compile_RejectsNonStructCommands(string scenario, string source)
 	{
@@ -137,6 +172,10 @@ public sealed class CommandGeneratorTests
 			                       using Varcom.Contracts;
 			                       [Cmd("test")] public readonly record struct TestCmd(int X) : ICommand;
 			                       [CmdHandler(typeof(TestCmd))] public class Handler { }
+			                       """, true),
+			("Async void command", """
+			                       using Varcom;
+			                       public class Owner { [Cmd("bad")] public async void Bad() { await System.Threading.Tasks.Task.Yield(); } }
 			                       """, true),
 			("Async command", """
 			                  using Varcom;
