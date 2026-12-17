@@ -214,6 +214,10 @@ create owners or depend on lifecycle interfaces. The host decides when to activa
 modules. There are no built-in application/level categories, and modules must not be
 constructed over already-active registrations for the same commands.
 
+For a debug-only command, wrap the entire method and its `[Cmd]` attribute in `#if DEBUG`
+and `#endif`. The generator rejects `[Conditional]` methods with `VARCOM001` in all builds.
+Otherwise the compiler could omit the method call while the command still reports success.
+
 For `+`/`-` bindings declare explicit command names; no automatic pairing is introduced.
 
 See the [complete sample](https://github.com/UnknownProgers/Varcom/blob/master/Samples/Sample/Program.cs) and

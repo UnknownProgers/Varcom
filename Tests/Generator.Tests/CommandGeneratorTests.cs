@@ -71,6 +71,81 @@ public sealed class CommandGeneratorTests
 	}
 
 	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void ConditionalCommandsAreRejectedRegardlessOfBuildSymbols(bool defined)
+	{
+		const string source = """
+		                      using System.Diagnostics;
+		                      using Varcom;
+		                      public class Base
+		                      {
+		                          [Conditional("TRACE_CMD")] public virtual void Inherited() { }
+		                      }
+		                      public partial class Owner : Base
+		                      {
+		                          [Cmd("direct"), Conditional("TRACE_CMD")] public void Direct() { }
+		                          [Cmd("inherited")] public override void Inherited() { }
+		                          [Cmd("first")] public partial void First();
+		                          [Conditional("TRACE_CMD")] public partial void First() { }
+		                          [Conditional("TRACE_CMD")] public partial void Second();
+		                          [Cmd("second")] public partial void Second() { }
+		                      }
+		                      """;
+		var options = CommandOptions(defined);
+		var compilation = CreateCompilation(source, options);
+		Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()], parseOptions: options);
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+
+		Assert.Equal(4, diagnostics.Length);
+		Assert.All(diagnostics, error =>
+		{
+			Assert.Equal("VARCOM001", error.Id);
+			Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+			Assert.Contains("Conditional", error.GetMessage());
+		});
+		Assert.Equal(new[] { "Direct", "First", "Inherited", "Second" },
+			diagnostics.Select(d => d.Location.SourceTree!.GetText().ToString(d.Location.SourceSpan)).Order(StringComparer.Ordinal));
+		Assert.All(output.SyntaxTrees.Except(compilation.SyntaxTrees), tree =>
+		{
+			Assert.DoesNotContain("RegisterMethod(", tree.ToString());
+			Assert.DoesNotContain("AddMetadata(", tree.ToString());
+		});
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void PreprocessorGuardControlsRegistrationAndMetadata(bool defined)
+	{
+		const string source = """
+		                      public class Owner
+		                      {
+		                          [Varcom.Cmd("always")] public void Always() { }
+		                      #if TRACE_CMD
+		                          [Varcom.Cmd("trace")] public void Trace() { }
+		                      #endif
+		                      }
+		                      """;
+		var options = CommandOptions(defined);
+		var compilation = CreateCompilation(source, options);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create([new CommandGenerator().AsSourceGenerator()], parseOptions: options);
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+		Assert.Empty(diagnostics);
+		Assert.DoesNotContain(output.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+		foreach (var file in new[] { "Varcom.Registrations.g.cs", "Varcom.Metadata.g.cs" })
+		{
+			var code = output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith(file, StringComparison.Ordinal)).ToString();
+			Assert.Contains("\"always\"", code);
+			Assert.Equal(defined, code.Contains("\"trace\"", StringComparison.Ordinal));
+		}
+	}
+
+	private static CSharpParseOptions CommandOptions(bool defined) =>
+		defined ? CSharpParseOptions.Default.WithPreprocessorSymbols("TRACE_CMD") : CSharpParseOptions.Default;
+
+	[Theory]
 	[MemberData(nameof(InvalidCommandUses))]
 	public void Compile_RejectsNonStructCommands(string scenario, string source)
 	{
@@ -115,10 +190,12 @@ public sealed class CommandGeneratorTests
 		Assert.All(generated, tree => Assert.Contains("#nullable enable", tree.ToString()));
 	}
 
-	private static CSharpCompilation CreateCompilation(string source) => CSharpCompilation.Create("Consumer",
+	private static CSharpCompilation CreateCompilation(string source, CSharpParseOptions? options = null) => CSharpCompilation.Create(
+		"Consumer",
 		new[]
 		{
-			CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText("[Varcom.CmdModule] public partial class TestCommands { }")
+			CSharpSyntaxTree.ParseText(source, options),
+			CSharpSyntaxTree.ParseText("[Varcom.CmdModule] public partial class TestCommands { }", options)
 		}, References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
 	public static TheoryData<string, string, bool> Declarations()

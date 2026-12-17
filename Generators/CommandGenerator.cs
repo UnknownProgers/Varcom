@@ -166,6 +166,13 @@ public sealed class CommandGenerator : IIncrementalGenerator
 			return false;
 		}
 
+		if (method.IsConditional)
+		{
+			Report(context, method,
+				"Cmd methods cannot be Conditional because the compiler can omit the call. Use #if around the command declaration.");
+			return false;
+		}
+
 		if (method.DeclaredAccessibility != Accessibility.Public || method.IsGenericMethod ||
 		    method.MethodKind != MethodKind.Ordinary || method.ReturnsByRef || method.ReturnsByRefReadonly ||
 		    !method.ReturnsVoid && method.ReturnType.ToDisplayString() != "Varcom.Contracts.CommandResult")
