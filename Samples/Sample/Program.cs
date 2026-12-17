@@ -5,6 +5,12 @@ using Varcom;
 using Varcom.Contracts;
 using Varcom.Generated.Assembly_Sample;
 
+if (args is ["--queues"])
+{
+	QueueSample.Run();
+	return;
+}
+
 var registry = new CommandRegistry();
 // Optional: load declarations before constructing game objects. Omit this call if not needed.
 registry.GenerateMetadata();
@@ -61,7 +67,7 @@ void CheckUpdate(int expectedResults)
 
 namespace Sample
 {
-	[CmdModule]
+	[CmdModule(typeof(GiveItemHandler), typeof(MovementSettings), typeof(WaitCommands))]
 	public sealed partial class GameCommands
 	{
 	}

@@ -330,6 +330,41 @@ For example, with `Enqueue("a; b")` followed by `Enqueue("c")`, a limit of one
 per frame produces `a`, `c`, `b`. Order within each sequence is preserved.
 The application still needs to stop a cyclic script if it should no longer run.
 
+## Sharing registrations across independent queues
+
+Run the [three-queue sample](https://github.com/UnknownProgers/Varcom/blob/master/Samples/Sample/QueueSample.cs)
+from the repository root.
+
+```sh
+dotnet run --project Samples/Sample/Sample.csproj -c Release -- --queues
+```
+
+The host registers handlers once and chooses which processor receives each command.
+All three processors run sequentially on the game thread. The host updates gameplay
+first so the jump on frame 2 runs while the gate script is suspended and decoration
+work is still pending. On frame 3 the host signals readiness and the gate opens.
+
+```csharp
+// Create once, using the same registry.
+var gameplay = new CommandProcessor(registry);
+var scripts = new CommandProcessor(registry);
+var background = new CommandProcessor(registry);
+
+// Each frame, after collecting input:
+gameplay.Update();
+scripts.UpdateLimited(timeBudget: TimeSpan.FromMilliseconds(2));
+background.UpdateLimited(maxCommands: 2, timeBudget: TimeSpan.FromMilliseconds(0.5));
+```
+
+These example limits apply separately. A slow handler can still delay the next frame.
+Keep the unlimited gameplay queue small and reserve it for bounded, trusted actions.
+The background queue shares the game thread and does not create worker threads.
+
+The registry shares handler instances. It does not route calls or switch a handler's
+processor reference. The sample registers `WaitCommands(scripts)`, so it submits
+`wait_ready` and `wait_frames` only through `scripts`. The same rule applies to
+handlers that capture a processor for `Insert` or `Suspend`.
+
 ## Waiting for frames or application readiness
 
 Both `Update(callback)` and `UpdateLimited(maxCommands, callback)` advance one frame
