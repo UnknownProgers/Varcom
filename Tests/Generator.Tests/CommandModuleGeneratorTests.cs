@@ -94,6 +94,25 @@ public sealed class CommandModuleGeneratorTests
 	}
 
 	[Fact]
+	public void ExplicitOwnerOrderAndDuplicateChecksAreLocalToEachModule()
+	{
+		var assembly = Load(Owners + """
+		                             [CmdModule] public partial class All { }
+		                             [CmdModule(typeof(Second), typeof(First))] public partial class Reverse { }
+		                             [CmdModule(typeof(First))] public partial class Subset { }
+		                             """);
+		var parameters = assembly.GetType("Reverse")!.GetConstructors().Single().GetParameters();
+		Assert.Equal(new[] { typeof(CommandRegistry), assembly.GetType("Second"), assembly.GetType("First") },
+			parameters.Select(p => p.ParameterType).ToArray());
+
+		var (_, diagnostics) = Generate(Create(Owners + """
+		                                      [CmdModule(typeof(First), typeof(Second), typeof(First))]
+		                                      public partial class Duplicate { }
+		                                      """));
+		Assert.Contains(diagnostics, d => d.Id == "VARCOM001" && d.GetMessage().Contains("'First' more than once"));
+	}
+
+	[Fact]
 	public void ExplicitModuleRollsBackWhenALaterOwnerConflicts()
 	{
 		var assembly = Load(Owners + """

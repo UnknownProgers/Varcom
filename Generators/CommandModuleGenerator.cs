@@ -22,6 +22,7 @@ internal static class CommandModuleGenerator
 			return;
 		}
 
+		HashSet<INamedTypeSymbol>? localOwners = null;
 		var index = 0;
 		foreach (var module in modules.OrderBy(Type, StringComparer.Ordinal))
 		{
@@ -43,7 +44,11 @@ internal static class CommandModuleGenerator
 			var selected = new List<INamedTypeSymbol>();
 			var registrations = new List<string>();
 			var valid = true;
-			var requested = types.Values.Length == 0 ? owners.Cast<ITypeSymbol?>() : types.Values.Select(v => v.Value as ITypeSymbol);
+			// Automatic selection already contains distinct, validated local owners.
+			var automatic = types.Values.IsEmpty;
+			var seen = automatic ? null : new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+			if (!automatic) localOwners ??= new HashSet<INamedTypeSymbol>(owners, SymbolEqualityComparer.Default);
+			var requested = automatic ? owners.Cast<ITypeSymbol?>() : types.Values.Select(v => v.Value as ITypeSymbol);
 			foreach (var requestedType in requested)
 			{
 				if (requestedType is not INamedTypeSymbol owner || owner.TypeKind != TypeKind.Class || owner.IsGenericType ||
@@ -55,14 +60,14 @@ internal static class CommandModuleGenerator
 					continue;
 				}
 
-				if (selected.Any(t => SymbolEqualityComparer.Default.Equals(t, owner)))
+				if (seen != null && seen.Contains(owner))
 				{
 					CommandGenerator.Report(context, module, $"CmdModule lists '{owner.Name}' more than once.");
 					valid = false;
 					continue;
 				}
 
-				var target = owners.Any(t => SymbolEqualityComparer.Default.Equals(t, owner))
+				var target = automatic || localOwners!.Contains(owner)
 					? registrationType
 					: ExternalRegistration(compilation, owner);
 				if (target == null)
@@ -72,6 +77,7 @@ internal static class CommandModuleGenerator
 					continue;
 				}
 
+				seen?.Add(owner);
 				selected.Add(owner);
 				registrations.Add(target);
 			}
