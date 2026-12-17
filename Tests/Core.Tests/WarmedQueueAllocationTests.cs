@@ -1,0 +1,165 @@
+using System;
+using Varcom.Contracts;
+using Xunit;
+using static Varcom.Tests.TestCommands;
+
+namespace Varcom.Tests;
+
+[Collection("Allocation tests")]
+[Trait("Category", "Allocations")]
+public sealed class WarmedQueueAllocationTests
+{
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void IndependentStringSubmissionsReuseSequencesAndMultipleTokenSizes(bool insert)
+	{
+		const int batchSize = 4096;
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 0);
+		var sum = 0;
+		using var registration = registry.RegisterMethod(Info(), args =>
+		{
+			sum += args.Get<int>(0) * args.Get<int>(1);
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			sum = 0;
+			for (var i = 0; i < batchSize; i++)
+			{
+				var text = (i & 1) == 0 ? "add 1" : "add 2 3";
+				if (insert) processor.Insert(text);
+				else processor.Enqueue(text);
+			}
+
+			processor.Update();
+			return sum == batchSize / 2 * 7;
+		}, iterations: 16);
+	}
+
+	[Fact]
+	public void SyntaxRejectionReturnsStagedArraysWhileAcceptedCommandsArePending()
+	{
+		const string invalid = "add 1; add 2 3; add 4; broken \"";
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 1);
+		var calls = 0;
+		using var registration = registry.RegisterMethod(Info(), args =>
+		{
+			calls++;
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			calls = 0;
+			processor.Enqueue("add 5");
+			var first = processor.Enqueue(invalid);
+			var second = processor.Insert(invalid);
+			processor.Update();
+			return first.Error.Code == CommandErrorCode.InvalidSyntax
+				&& second.Error.Code == CommandErrorCode.InvalidSyntax && calls == 1;
+		});
+	}
+
+	[Fact]
+	public void NestedInsertAndDeferredEnqueueReuseStorageAcrossSuspension()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 0);
+		CommandSuspension token = default;
+		var order = 0;
+		using var start = registry.RegisterMethod(new("start", "", []), _ =>
+		{
+			processor.Enqueue("add 3");
+			return processor.Insert("pause; add 2");
+		});
+		using var pause = registry.RegisterMethod(new("pause", "", []), _ => processor.Suspend(out token));
+		using var add = registry.RegisterMethod(Info(), args =>
+		{
+			order = order * 10 + args.Get<int>(0);
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			order = 0;
+			processor.Enqueue("start; add 4");
+			processor.Enqueue("add 1");
+			processor.Update();
+			if (order != 1 || !processor.Resume(token)) return false;
+			processor.Update();
+			return order == 1243;
+		});
+	}
+
+	[Fact]
+	public void QuotedNamesAndNumbersReuseGrownDecodingBuffer()
+	{
+		var name = new string('a', 256);
+		var script = $"\"{name}\" \"{new string(' ', 512)}42\"";
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry);
+		var value = 0;
+		using var registration = registry.RegisterMethod(new(name, "", [new("value", typeof(int))]), args =>
+		{
+			value = args.Get<int>(0);
+			return CommandResult.Ok();
+		});
+
+		CheckWarmedLoop(() =>
+		{
+			value = 0;
+			processor.Enqueue(script);
+			processor.Update();
+			return value == 42;
+		});
+	}
+
+	[Fact]
+	public void PreparedAndTypedCommandsReuseGrownBuffersTogether()
+	{
+		var registry = new CommandRegistry();
+		var processor = new CommandProcessor(registry, initialCapacity: 1);
+		var handler = new GeneratedHandler();
+		using var module = new TestModule(registry, handler, new GeneratedOwner());
+		var tokenizer = new CommandTokenizer("generated item 2 First");
+		Assert.True(tokenizer.TryRead(out var call, out var result));
+		Assert.True(result.IsSuccess);
+		var batch = new CommandInvocation[32];
+		Array.Fill(batch, call);
+		var typed = new GeneratedCommand("typed", 3);
+		var completed = 0;
+		Action<CommandResult> callback = r =>
+		{
+			if (r.IsSuccess) completed++;
+		};
+
+		CheckWarmedLoop(() =>
+		{
+			completed = 0;
+			var previous = handler.Count;
+			processor.Enqueue(batch);
+			for (var i = 0; i < batch.Length; i++) processor.Enqueue(typed);
+			processor.Insert(call);
+			processor.Update(callback);
+			return completed == 2 * batch.Length + 1 && handler.Count - previous == 5 * batch.Length + 2;
+		});
+	}
+
+	// Reuse the same delegate for warmup and measurement. Verify the work as well as the byte count.
+	private static void CheckWarmedLoop(Func<bool> run, int iterations = 1000)
+	{
+		for (var i = 0; i < 16; i++) Assert.True(run());
+		var successes = 0;
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < iterations; i++)
+			if (run()) successes++;
+		var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+		Assert.Equal(iterations, successes);
+		Assert.Equal(0L, allocated);
+	}
+}

@@ -135,9 +135,19 @@ public sealed class GeneratedAllocationTests
 		for (var i = 0; i < 300; i++) Assert.True(processor.Enqueue("generated next").IsSuccess);
 		processor.Update();
 		Assert.Equal(301, handler.Count);
-		Assert.True(retained.Equals("a\"b"));
+
 		Span<char> decoded = stackalloc char[retained.Length];
-		Assert.True(retained.TryCopyTo(decoded));
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 300; i++) processor.Enqueue("generated next");
+		processor.Update();
+		var matches = retained.Equals("a\"b");
+		var copied = retained.TryCopyTo(decoded);
+		var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+		Assert.Equal(601, handler.Count);
+		Assert.True(matches);
+		Assert.True(copied);
 		Assert.True(decoded.SequenceEqual("a\"b"));
+		Assert.Equal(0L, allocated);
 	}
 }

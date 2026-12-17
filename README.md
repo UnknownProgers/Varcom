@@ -7,12 +7,9 @@ declarations, source generation, typed handlers, and queued execution.
 
 Varcom has no engine, GUI, logging or DI dependency. The host constructs its services,
 registers their existing instances, and calls `CommandProcessor.Update()` on its game thread.
-Successful typed and text `Enqueue` + `Update` paths allocate zero bytes after warmup,
-within the allocated queue/scratch capacity, provided handlers and result callbacks also
-avoid allocations. Expected parsing errors use value results and prebuilt diagnostics.
-`new CommandProcessor(registry, initialCapacity: 128)` sets the initial execution, text
-staging and per-type queue capacity. Buffers grow normally when required; growth allocates.
-Registration, first-use runtime caches and user-created input strings are outside this guarantee.
+Varcom allocates **0 managed bytes on the calling thread** for typed, text and prepared
+calls under the [warmup and capacity conditions](#zero-allocation-contract) below.
+Expected parsing errors use value results and prebuilt diagnostics.
 
 Text parameters use `CmdString`, not `string`. It retains an immutable view into the
 submitted string, including quote/escape information, and remains valid after execution.
@@ -462,6 +459,40 @@ and execute commands still exist in active bindings; normal registration and buf
 still allocate. Generated active registrations omit help descriptions. The warmed execution
 paths remain allocation-free whether or not you generate metadata.
 
+## Zero-allocation contract
+
+The guarantee covers repeated `Enqueue`, text and prepared `Insert`, and `Update` on
+the same processor, including frame waits and external suspension. Warm up by running
+the intended workload through completion, including any delayed continuations. Use
+prebuilt input strings, cached delegates and allocation-free handlers and callbacks.
+
+| What can grow | What to exercise during warmup |
+|---|---|
+| Execution queue and sequence storage | Peak simultaneous calls and independent sequences, including suspended tails and nested insertions |
+| Typed queues | Each concrete command type and its largest pending batch |
+| String preparation and token pool | Largest script, tokens per call and peak simultaneous rentals for each power-of-two array size |
+| Decoding scratch space | Longest quoted name or argument that needs decoding for lookup or conversion |
+
+`initialCapacity` (default 128) sizes the execution, staging and per-type queues.
+It does not preallocate every resource. For example, one script containing 128 calls
+uses one sequence, whereas 128 separate submissions use 128 sequences. A new peak
+can allocate until the processor has grown to accommodate it.
+
+Setup, first-use caches, buffer growth, creating input strings or public tokenizer
+results, explicit string formatting and exceptions are outside the guarantee.
+Warm up with test handlers if executing real commands would change game state.
+
+The nonparallel allocation tests use `GC.GetAllocatedBytesForCurrentThread()` and
+require an exact zero-byte difference across each measured loop. This measures
+managed allocations on that thread, independently of retained pool memory and timing.
+
+```sh
+dotnet test Tests/Core.Tests/Core.Tests.csproj -c Release --filter Category=Allocations
+DOTNET_PROCESSOR_COUNT=1 dotnet test Tests/Core.Tests/Core.Tests.csproj -c Release --filter Category=Allocations
+```
+
+The second command uses POSIX shell syntax to change the CPU count visible to .NET.
+
 ## Development
 
 The repository uses .NET 8/C# 12. Core uses file-local `#nullable enable`; internal projects (generator implementation, tests, benchmarks
@@ -480,9 +511,8 @@ dotnet pack Core/Core.csproj -c Release -o artifacts
 
 Both test projects use xUnit and are discovered by IDE test runners and `dotnet test`.
 Core.Tests separates processor, text, registry, variable, lifetime and allocation behavior.
-Allocation tests use a nonparallel collection and measure only the warmed operation loop;
-Release is recommended for allocation checks. Generator.Tests compiles attributed sources
-and checks emitted code and diagnostics using data-driven theories.
+Generator.Tests compiles attributed sources and checks emitted code and diagnostics
+using data-driven theories.
 
 Performance benchmarks live in [Tests/Benchmarks](https://github.com/UnknownProgers/Varcom/blob/master/Tests/Benchmarks/README.md). Run the
 console project in Release; its results are separate from xUnit correctness/allocation tests.

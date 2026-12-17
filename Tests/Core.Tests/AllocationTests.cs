@@ -216,6 +216,11 @@ public sealed class AllocationTests
 	{
 		var registry = new CommandRegistry();
 		var processor = new CommandProcessor(registry);
+		var unavailable = 0;
+		Action<CommandResult> callback = result =>
+		{
+			if (result.Error.Code == CommandErrorCode.Unavailable) unavailable++;
+		};
 		Span<char> buffer = stackalloc char[32];
 		for (var i = 0; i < 1000; i++)
 		{
@@ -223,7 +228,7 @@ public sealed class AllocationTests
 			CommandResult.Fail("Expected failure");
 			registry.ReadVariable("missing");
 			processor.Enqueue(new Add(1));
-			processor.Update();
+			processor.Update(callback);
 		}
 
 		var failures = 0;
@@ -234,19 +239,20 @@ public sealed class AllocationTests
 			if (CommandResult.Fail("Expected failure").IsSuccess) failures++;
 			if (registry.ReadVariable("missing").IsSuccess) failures++;
 			if (!processor.Enqueue(new Add(1)).IsSuccess) failures++;
-			processor.Update();
+			processor.Update(callback);
 		}
 
 		var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+		Assert.Equal(11000, unavailable);
 		Assert.Equal(0, failures);
 		Assert.Equal(0L, allocated);
 	}
 
 	[Theory]
-	[InlineData("ping", 0)]
-	[InlineData("echo hello", 0)]
-	[InlineData("echo \"hello \\\"world\\\"\"", 0)]
-	public void EnqueueAndUpdate_TextStaysWithinAllocationBudget(string text, int bytesPerCall)
+	[InlineData("ping")]
+	[InlineData("echo hello")]
+	[InlineData("echo \"hello \\\"world\\\"\"")]
+	public void EnqueueAndUpdate_TextDoesNotAllocateAfterWarmup(string text)
 	{
 		var registry = new CommandRegistry();
 		var calls = 0;
@@ -277,7 +283,7 @@ public sealed class AllocationTests
 
 		var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 		Assert.Equal(iterations + 1000, calls);
-		Assert.InRange(allocated, 0L, (long)bytesPerCall * iterations);
+		Assert.Equal(0L, allocated);
 	}
 
 	[Fact]
