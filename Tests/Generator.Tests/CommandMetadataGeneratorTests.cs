@@ -303,13 +303,12 @@ public sealed class CommandMetadataGeneratorTests
 	{
 		var assembly = Load("""
 		                    using Varcom;
-		                    public class Owner
-		                    {
-		                        [Cmd("same")] public void Execute() { }
-		                        [Cmd("same")] public void Execute(int count) { }
-		                        [Var("same")] public int Number { get; set; }
-		                    }
-		                    [CmdModule] public partial class Commands { }
+		                    public class First { [Cmd("same")] public void Execute() { } }
+		                    public class Second { [Cmd("same")] public void Execute(int count) { } }
+		                    public class Third { [Var("same")] public int Number { get; set; } }
+		                    [CmdModule(typeof(First))] public partial class A { }
+		                    [CmdModule(typeof(Second))] public partial class B { }
+		                    [CmdModule(typeof(Third))] public partial class C { }
 		                    """);
 		var registry = new CommandRegistry();
 		GenerateMetadata(assembly, registry);

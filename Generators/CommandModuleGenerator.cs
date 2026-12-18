@@ -66,6 +66,7 @@ internal static class CommandModuleGenerator
 				continue;
 			}
 
+			var names = new Dictionary<string, ISymbol>(StringComparer.OrdinalIgnoreCase);
 			var selected = new List<(string Type, string Registration)>();
 			var valid = true;
 			// Automatic selection already contains distinct, validated local owners.
@@ -101,6 +102,22 @@ internal static class CommandModuleGenerator
 					continue;
 				}
 
+				foreach (var (name, member) in Bindings(owner))
+				{
+					if (!names.TryGetValue(name, out var first))
+					{
+						names.Add(name, member);
+						continue;
+					}
+
+					var location = member.Locations.FirstOrDefault(l => l.IsInSource) ?? module.Locations.First();
+					var related = first.Locations.Where(l => l.IsInSource).Take(1);
+					diagnostics.Add(Diagnostic.Create(CommandGenerator.Invalid, location, related, null,
+						$"Module '{module}' registers '{name}' more than once through '{first}' and '{member}'. " +
+						"Command and variable names must be unique ignoring case."));
+					valid = false;
+				}
+
 				seen?.Add(owner);
 				selected.Add((Type(owner), target));
 			}
@@ -116,6 +133,26 @@ internal static class CommandModuleGenerator
 		}
 
 		return result;
+	}
+
+	private static IEnumerable<(string Name, ISymbol Member)> Bindings(INamedTypeSymbol owner)
+	{
+		var handler = CommandGenerator.Attribute(owner, "CmdHandler");
+		if (handler?.ConstructorArguments.FirstOrDefault().Value is INamedTypeSymbol command &&
+		    CommandGenerator.Attribute(command, "Cmd")?.ConstructorArguments.FirstOrDefault().Value is string commandName)
+			yield return (commandName, owner);
+
+		foreach (var member in owner.GetMembers())
+		{
+			var attribute = member switch
+			{
+				IMethodSymbol => CommandGenerator.Attribute(member, "Cmd"),
+				IPropertySymbol or IFieldSymbol => CommandGenerator.Attribute(member, "Var"),
+				_ => null
+			};
+			if (attribute?.ConstructorArguments.FirstOrDefault().Value is string name)
+				yield return (name, member);
+		}
 	}
 
 	private static bool ValidModule(List<Diagnostic> diagnostics, INamedTypeSymbol module)

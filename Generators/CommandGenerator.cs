@@ -12,7 +12,7 @@ namespace Varcom.Generators;
 [Generator]
 public sealed class CommandGenerator : IIncrementalGenerator
 {
-	private static readonly DiagnosticDescriptor Invalid = new(
+	internal static readonly DiagnosticDescriptor Invalid = new(
 		"VARCOM001",
 		"Unsupported Varcom declaration",
 		"{0}",
@@ -369,7 +369,7 @@ public sealed class CommandGenerator : IIncrementalGenerator
 		return parameter.Type.TypeKind == TypeKind.Enum ? $"({Type(parameter.Type)})({literal})" : literal;
 	}
 
-	private static AttributeData? Attribute(ISymbol symbol, string name) => symbol.GetAttributes()
+	internal static AttributeData? Attribute(ISymbol symbol, string name) => symbol.GetAttributes()
 		.FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Varcom." + name + "Attribute");
 
 	private static string Type(ITypeSymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

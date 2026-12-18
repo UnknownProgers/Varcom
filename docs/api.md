@@ -63,8 +63,10 @@ are not included. Unsupported declarations produce VARCOM001 where analyzed.
 
 No Global/Level enum exists. The host registers ready-made handler/owner instances at the
 appropriate time and disposes handles at scope end. There is no need for separate assemblies
-for global and level commands. Duplicate active names or command types throw ArgumentException.
-Same-name conflicts between owners are checked on registration, not globally at compile time.
+for global and level commands. Within a single module, commands and variables share a case-insensitive namespace.
+The generator reports `VARCOM001` for duplicate names, including names from imported
+owners. Separate modules may reuse names. Registering duplicate names or command
+types in the same live registry throws `ArgumentException`.
 
 ## Metadata catalog
 

@@ -34,6 +34,41 @@ public sealed class CommandModuleGeneratorTests
 	                              }
 	                              """;
 
+	[Theory]
+	[InlineData("public class A { [Cmd(\"run\")] public void Run() {} [Var(\"RUN\")] public int Count; }")]
+	[InlineData("public class A { [Var(\"run\")] public int Count; } public class B { [Var(\"Run\")] public int Value { get; set; } }")]
+	[InlineData("public class A { [Cmd(\"run\")] public void Run() {} [Cmd(\"run\")] public void Run(int x) {} }")]
+	[InlineData("[Cmd(\"run\")] public readonly record struct Run() : ICommand;" +
+	            "[CmdHandler(typeof(Run))] public class A : ICommandHandler<Run> {" +
+	            "public CommandResult Handle(in Run command) => CommandResult.Ok();" +
+	            "[Var(\"Run\")] public int Count; }")]
+	public void AutomaticModuleReportsBothConflictingDeclarations(string owners)
+	{
+		var (_, diagnostics) = Generate(Create("using Varcom; using Varcom.Contracts; " + owners +
+		                                      " [CmdModule] public partial class GameCommands { }"));
+		var error = Assert.Single(diagnostics);
+		Assert.Equal("VARCOM001", error.Id);
+		Assert.Contains("GameCommands", error.GetMessage());
+		Assert.True(error.Location.IsInSource);
+		Assert.True(Assert.Single(error.AdditionalLocations).IsInSource);
+	}
+
+	[Fact]
+	public void ExplicitModuleChecksOnlyItsSelectedOwners()
+	{
+		const string source = """
+			using Varcom;
+			public class A { [Cmd("run")] public void Run() {} }
+			public class B { [Var("RUN")] public int Value; }
+			[CmdModule(typeof(A))] public partial class First { }
+			[CmdModule(typeof(B))] public partial class Second { }
+			""";
+		var separate = Generate(Create(source));
+		AssertNoErrors(separate.Compilation, separate.Diagnostics);
+		var combined = Generate(Create(source + "[CmdModule(typeof(A), typeof(B))] public partial class Both {}"));
+		Assert.Contains("Both", Assert.Single(combined.Diagnostics).GetMessage());
+	}
+
 	[Fact]
 	public void OwnersWithoutModuleRequireAnExplicitDeclaration()
 	{
@@ -185,6 +220,25 @@ public sealed class CommandModuleGeneratorTests
 		AssertNoErrors(output, diagnostics);
 		using var emitted = new MemoryStream();
 		Assert.True(output.Emit(emitted).Success);
+	}
+
+	[Fact]
+	public void ImportedNameConflictPointsToTheLocalModule()
+	{
+		using var library = EmitGenerated(Create("""
+			using Varcom;
+			public class External { [Cmd("run")] public void Run() {} }
+			[CmdModule] public partial class FeatureCommands { }
+			""", "Feature"));
+		var consumer = Create("""
+			using Varcom;
+			public class Local { [Var("RUN")] public int Value; }
+			[CmdModule(typeof(Local), typeof(External))] public partial class Imports { }
+			""").AddReferences(MetadataReference.CreateFromImage(library.ToArray()));
+		var error = Assert.Single(Generate(consumer).Diagnostics);
+		Assert.Equal("Imports", error.Location.SourceTree!.GetText().ToString(error.Location.SourceSpan));
+		Assert.Contains("External.Run", error.GetMessage());
+		Assert.Contains("Local.Value", error.GetMessage());
 	}
 
 	[Fact]
