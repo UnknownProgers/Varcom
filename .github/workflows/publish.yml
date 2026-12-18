@@ -39,10 +39,16 @@ jobs:
         run: dotnet test Tests/Generator.Tests/Generator.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
       - name: Pack
         run: dotnet pack Core/Core.csproj -c Release --no-build --no-restore -p:ContinuousIntegrationBuild=true -o artifacts/packages
+      - name: Verify packaged README quick start
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+        run: bash Tests/package-smoke.sh "artifacts/packages/Varcom.$PACKAGE_VERSION.nupkg"
       - uses: actions/upload-artifact@v7
         with:
           name: varcom-nuget
-          path: artifacts/packages/*
+          path: |
+            artifacts/packages/Varcom.${{ steps.version.outputs.version }}.nupkg
+            artifacts/packages/Varcom.${{ steps.version.outputs.version }}.snupkg
           if-no-files-found: error
 
   publish:

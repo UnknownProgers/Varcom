@@ -37,7 +37,8 @@ Authentication uses GitHub OIDC and a short-lived NuGet key, as described in
 ## Release
 
 The single .github/workflows/publish.yml workflow runs tests and builds packages on pushes
-to master and on pull requests, making them available as workflow artifacts.
+to master, on pull requests and on version tags. It runs the packaged quick start
+before uploading the package and symbols. A failed check blocks publication.
 
 After committing and pushing a release candidate, create and push a matching version tag:
 
