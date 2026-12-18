@@ -37,6 +37,8 @@ jobs:
         run: dotnet test Tests/Core.Tests/Core.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
       - name: Test generator
         run: dotnet test Tests/Generator.Tests/Generator.Tests.csproj -c Release -p:ContinuousIntegrationBuild=true
+      - name: Verify benchmark scenarios
+        run: dotnet run --project Tests/Benchmarks/Benchmarks.csproj -c Release -p:ContinuousIntegrationBuild=true -- --verify
       - name: Pack
         run: dotnet pack Core/Core.csproj -c Release --no-build --no-restore -p:ContinuousIntegrationBuild=true -o artifacts/packages
       - name: Verify packaged README quick start
