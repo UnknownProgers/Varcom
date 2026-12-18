@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.7.0-alpha.1 — 2026-12-18
+
+### Queue control
+
+- Limit each update by command count, elapsed time or both with `UpdateLimited`.
+  It returns the number of attempted calls. Time limits are checked after each
+  command and callback, so a slow command can exceed the budget.
+- Give other sequences a turn when a budget runs out. The unfinished sequence
+  moves behind pending work. Existing `Update()` calls remain unlimited.
+- Use `Cancel(token)` to discard one suspended continuation or `ClearPending()`
+  to discard all queued commands and waits on a processor.
+- Inspect pending commands, sequences and waits with `GetQueueStats()`.
+- Keep suspension tokens without retaining the processor that issued them.
+
+### Compatibility
+
+- Read `CommandArguments` inside the registered method delegate or factory.
+  After it returns or throws, `Count` and `Get<T>()` throw `InvalidOperationException`
+  on every copy. Keep the extracted values if you need them later.
+- The generator now reports `VARCOM001` for conditional command methods and
+  async partial implementations. Use synchronous, unconditional command methods.
+
+### Performance
+
+- Set `initialTypedCapacity` independently of the shared queue capacity.
+  Per-type queues now start with four slots. Pass the same value for both
+  capacities to retain the previous sizing behavior.
+- Parse text arguments once per invocation and reuse token buffers per processor.
+- Reduce repeated work in module and metadata generation. Cache registrations,
+  metadata and modules independently across incremental builds.
+
+### Examples and verification
+
+- Demonstrate separate input and background queues sharing one registry.
+  The readiness example now tracks each suspended sequence independently.
+- Verify cross-assembly registration and run the packaged README quick start
+  in an isolated .NET 8 project before publishing.
+
 ## 0.6.2-alpha.1 — 2026-11-28
 
 - Emit each generated module constructor parameter on its own line.
