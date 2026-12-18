@@ -16,6 +16,8 @@
 
 ### Compatibility
 
+- Varcom now requires .NET 10. Update your project to `net10.0` or later.
+
 - Read `CommandArguments` inside the registered method delegate or factory.
   After it returns or throws, `Count` and `Get<T>()` throw `InvalidOperationException`
   on every copy. Keep the extracted values if you need them later.
@@ -36,7 +38,7 @@
 - Demonstrate separate input and background queues sharing one registry.
   The readiness example now tracks each suspended sequence independently.
 - Verify cross-assembly registration and run the packaged README quick start
-  in an isolated .NET 8 project before publishing.
+  in an isolated .NET 10 project before publishing.
 
 ## 0.6.2-alpha.1 — 2026-11-28
 

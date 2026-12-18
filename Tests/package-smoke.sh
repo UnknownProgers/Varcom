@@ -33,14 +33,14 @@ cat > NuGet.Config <<'XML'
   </packageSources>
 </configuration>
 XML
-dotnet new console -n MoveGame -f net8.0 --no-restore
+dotnet new console -n MoveGame -f net10.0 --no-restore
 mv Program.cs MoveGame/Program.cs
 cd MoveGame
 # The console project needs only the installed .NET runtime targeting pack.
 export DisableTransitiveFrameworkReferenceDownloads=true
 dotnet add package Varcom --prerelease --source "$work/feed"
 dotnet build -c Release --no-restore -m:1 -warnaserror
-output=$(dotnet bin/Release/net8.0/MoveGame.dll)
+output=$(dotnet bin/Release/net10.0/MoveGame.dll)
 if [[ "$output" != "60" ]]; then
     echo "Expected position 60, got '$output'." >&2
     exit 1

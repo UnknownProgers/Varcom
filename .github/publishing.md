@@ -1,6 +1,6 @@
 # Publishing Varcom
 
-Varcom is one NuGet package: the net8.0 runtime and source generator. The version is set in
+Varcom is one NuGet package: the net10.0 runtime and source generator. The version is set in
 Core/Core.csproj; keep README and CHANGELOG in sync. assets/icon.png is embedded in the package.
 
 ## Build locally
@@ -13,7 +13,7 @@ This creates Varcom.<version>.nupkg and matching .snupkg symbols.
 
 ## Verify the package
 
-Run the packaged README quick start with Bash, unzip and the .NET 8 SDK.
+Run the packaged README quick start with Bash, unzip and the .NET 10 SDK.
 
 ```sh
 version="$(dotnet msbuild Core/Core.csproj -getProperty:PackageVersion)"

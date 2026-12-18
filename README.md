@@ -5,7 +5,7 @@
 <h1 align="center">Varcom</h1>
 
 <p align="center">
-  Engine-independent commands and console variables for games on .NET 8.
+  Engine-independent commands and console variables for games on .NET 10.
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@ You decide when queued commands run by calling `Update()` on the game thread.
 Create a console project and install the latest preview from [NuGet](https://www.nuget.org/packages/Varcom/).
 
 ```sh
-dotnet new console -n MoveGame -f net8.0
+dotnet new console -n MoveGame -f net10.0
 cd MoveGame
 dotnet add package Varcom --prerelease
 ```
