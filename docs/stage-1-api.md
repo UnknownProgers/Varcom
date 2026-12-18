@@ -1,8 +1,8 @@
 # Varcom API and execution rules
 
-Status: implemented initial runtime and generator. This replaces the compile-only API
-proposal formerly in ApiSketch. There is no DI resolver, processor interface, module
-interface or mandatory CommandContext. SARG integration and NuGet publication are separate work.
+This guide describes the runtime and generated bindings in this checkout.
+See the [sample](../Samples/Sample/Program.cs) for a single processor and the
+[queue example](../Samples/Sample/QueueSample.cs) for independent processors sharing a registry.
 
 ## Ownership is not invocation context
 
@@ -22,11 +22,14 @@ use `Varcom.Bindings`, `Varcom.Parsing` and `Varcom.Processing`.
 - ICommandHandler<T>.Handle(in T): returns success with an optional result value or failure.
 - Cmd/Var/CmdHandler: declarations consumed at build time, not a reflection scan.
 - CommandRegistry: concrete runtime registry, direct registration and read-only discovery.
-- CommandProcessor: concrete synchronous FIFO queue, text and typed Enqueue, Update.
+- `CommandProcessor` executes independently waiting sequences on the host thread.
+- `CommandSuspension` identifies an external wait on one processor.
+- `CommandQueueStats` describes pending calls and sequences at the time of inspection.
 - CommandInfo/CommandParameter: description and explicit positional parameter metadata.
 - VariableInfo: value type and read-only state independent of invocation.
-- CommandEntry: snapshot of currently registered metadata. Disposed bindings disappear;
-  a persistent catalog of unavailable declarations is not included in this iteration.
+- `CommandEntry` describes an active registration in `GetEntries()` or an explicitly
+  loaded declaration in `GetMetadata()`. Disposal only affects the active catalog.
+
 - CommandResult: a readonly record struct with IsSuccess, Error and Value; no inheritance.
   Ok() and Fail create value results without a heap allocation for an existing message.
   Error.Code is None for success; Error is no longer a nullable reference.
@@ -36,7 +39,9 @@ use `Varcom.Bindings`, `Varcom.Parsing` and `Varcom.Processing`.
 - CommandError: readonly value type with machine-readable code, message and optional argument name.
 - CmdString: immutable view of decoded command text backed by the original input.
 - CommandValue: supported scalar, enum or text value stored without boxing.
-- CommandArguments: generated-binding input; Get<T>(index) reads typed values without object arrays.
+- `CommandArguments` exposes validated arguments during a synchronous method or factory.
+  After the delegate returns or throws, `Count` and `Get<T>()` throw `InvalidOperationException`.
+  Values read during the call remain usable, including `CmdString` views.
 - IDisposable registration handles: idempotently remove their own bindings, not services.
 - RegistrationGroup: atomically connects multiple members of an owner, rolling back on failure.
 
@@ -51,7 +56,7 @@ Owners are public non-static non-generic top-level classes. Commands are public 
 non-generic structs (including record structs) implementing ICommand, with one unambiguous
 public constructor. Methods are public synchronous non-generic methods returning void or
 CommandResult; void methods are adapted to success. Static methods on an instance owner
-are supported, but static owner classes are not supported yet. Private members, async,
+are supported. Static owner classes, conditional methods, private members, async methods,
 ref/out/in method arguments, params, generics, inheritance discovery and custom parsers
 are not included. Unsupported declarations produce VARCOM001 where analyzed.
 
@@ -120,11 +125,10 @@ Both string overloads accept invocations separated by physical newlines and semi
 Tokenization and statement boundaries are handled internally in a single scan. There is
 also a public CommandTokenizer for applications that load scripts and insert calls individually.
 
-The complete input is parsed before any of its invocations are enqueued. A syntax
-error rejects this submission without queueing a valid prefix;
-previously queued calls remain unchanged. Execution failures are individual results, not
-transaction rollback. Command factories/constructors run during Update, immediately before
-the handler. Constructor failures are execution failures, not enqueue failures.
+Both string overloads tokenize the complete submission before queueing it. A syntax error
+rejects the entire submission and leaves previously queued calls intact. Name lookup,
+argument validation and command construction happen during execution. An execution
+failure affects that call alone. Earlier side effects remain in place.
 
 Empty segments between separators are ignored; input containing no commands is rejected.
 Whitespace separates arguments; quoted empty strings are preserved. Within quotes,
@@ -145,15 +149,21 @@ Typed submissions skip parsing, so domain checks belong to handlers and setters.
 
 ## Execution and lifetime
 
-Update drains only the number of calls present at its start. Reentrant Update throws;
-if attempted by a handler it becomes that call's failure. One failed handler does not stop
-its peers. Commands enqueued during execution wait for the next Update. There are no
-priorities, hidden threads or immediate execution API. The host owns single-thread access.
+The host calls each processor on one thread. Each nonempty `Enqueue` creates an
+independent sequence. One script or span creates one sequence, even if it contains
+many calls. `Update()` visits ready sequences in queue order and skips waiting ones.
 
-Acceptance is not execution success. Update optionally calls an Action<CommandResult>
-for each processed invocation, in order. Without a callback the results are discarded.
-There is no result array, ticket or completion wrapper. Callback exceptions propagate,
-stop the current batch and leave the remaining calls queued; the host owns callback safety.
+- `Enqueue` from a handler or completion callback first becomes eligible on the next update.
+- `Insert` from either extends the current sequence ahead of its remaining calls. Those
+  insertions can execute in the same update. Multiple inserts preserve submission order.
+- Outside an update, each nonempty `Insert` creates a sequence ahead of pending work.
+  Consecutive inserts preserve their order.
+
+Each attempted invocation produces one result. The optional completion callback receives
+results in execution order. If the callback throws, the exception propagates, the update
+ends and pending work remains queued. Calling either update method recursively on the
+same processor throws `InvalidOperationException`. If this escapes a handler, the processor
+reports it as an execution exception.
 
 Variable reads via text are queued and observe preceding writes. Both queued and immediate reads return
 a typed CommandValue. Use Get<T> for data or TryFormat for invariant text in caller-owned
@@ -165,9 +175,15 @@ Disposal removes availability; a replacement handler receives pending calls. Rel
 supplied payloads must avoid retaining game owners if that is unwanted. Varcom does not roll
 back game side effects if an invocation throws. Services and their disposal belong to the host.
 
-Exceptions at execution become ExecutionFailed. Expected business failures are returned by
-the handler. CommandResult is a value type and cannot be null; default is an empty success.
-A result can contain a value for GUI/logging. No streamed output subsystem is introduced.
+| Outcome | Result |
+|---|---|
+| A handler returns `CommandResult.Fail(message)` | `ExecutionFailed` |
+| A handler returns a failure with an explicit code | The supplied code |
+| The processor catches an exception during execution, or `ReadVariable` catches a getter exception | `ExceptionThrown` with the original exception in `Error.Exception` |
+| A completion callback throws | The exception reaches the host |
+
+`default(CommandResult)` is an empty success. The host can display a returned value or
+record the error. The processor keeps no result history.
 
 ## Verification
 
@@ -177,8 +193,8 @@ atomic registration rollback, business failures, reentrancy, metadata snapshots 
 Generator xUnit theories compile actual attributed sources and verify diagnostics for invalid forms.
 A separate executable sample exercises generated bindings, not hand-written equivalents.
 
-Not implemented: SARG migration, engine/DI adapters, persistent declaration catalogs, async,
-network replication, configuration persistence, custom parsers, GUI and package publication.
+The [benchmark guide](../Tests/Benchmarks/README.md) covers setup validation,
+allocation measurements and timing runs.
 
 ## Allocation scope
 
@@ -225,10 +241,11 @@ String overloads delegate to CommandTextPreparer, which owns reusable tokenizati
 storage and a lazy, processor-local pool of token arrays. Arrays are grouped by power-of-two
 capacity and retained up to the peak concurrent demand for each size. PreparedTextCommands is a synchronous
 lease that returns only rentals not transferred to the queue. Accepted calls return their
-arrays cleared after execution. The processor has no scanner, token staging or rental logic. Syntax failure rejects the
+arrays cleared after execution, cancellation or queue clearing. The processor has no scanner, token staging or rental logic. Syntax failure rejects the
 whole submission and releases staged tokens. Unknown names and invalid argument values are
-accepted, then fail individually during Update. CommandArguments reads existing tokens;
-there is no execution-time lexical scan or source continuation in the queue.
+accepted, then fail individually during Update. The processor parses arguments into
+a reusable value buffer during validation. `CommandArguments.Get<T>()` reads a parsed
+value or a registered default. Used slots are cleared even on failure.
 
 Insert and Enqueue both accept one CommandInvocation or ReadOnlySpan<CommandInvocation>.
 The span is consumed synchronously; immutable calls can be reused. Default calls are queued
@@ -243,17 +260,27 @@ command type, validates text arguments against that current binding, then execut
 replacement receives pending calls; a constructor that disposes the already-resolved binding
 still cannot redirect its in-flight invocation to another handler.
 
-Insertion links nodes before pending work without shifting entries. A batch boundary keeps
-Enqueue calls made by handlers on the next Update. Multiple inserts preserve call order;
-nested exec handlers insert before their caller's remainder. Callback failures preserve work.
-Bindings have no reference to processor queues. Text is tokenized at acceptance. During
-Update, validation parses each supplied argument once into a reusable processor buffer.
-Get<T> reads the parsed value or the registered default. The processor clears the used
-slots even when validation fails or a delegate throws. Reflection is limited to setup
-for manually declared enum parameter metadata. WaitFrames and external suspension pause
-one sequence. Update drains ready work without a limit. UpdateLimited accepts a positive
-command limit, a positive TimeSpan or both. It checks elapsed time after each call and
-callback and moves the unfinished sequence to the back when either limit is reached.
+## Update budgets
+
+One call to `Update` or `UpdateLimited` advances the processor by one frame, including
+an update with only waiting sequences. Choose one mode per processor per game tick.
+
+| Call | Limit |
+|---|---|
+| `processor.Update()` | Drain ready work. A self-inserting script can keep the update running indefinitely. |
+| `processor.UpdateLimited(100)` | Attempt up to 100 calls. |
+| `processor.UpdateLimited(TimeSpan.FromMilliseconds(2))` | Check elapsed time after each command and its callback. |
+| `processor.UpdateLimited(100, TimeSpan.FromMilliseconds(2))` | Stop at the first limit reached. |
+
+Each supplied limit must be positive. `UpdateLimited` returns the number of attempted
+calls, including failures. Skipped sequences consume no calls. The time limit is soft.
+The first ready call can always run, and a slow handler or callback may exceed the budget.
+
+At the limit, an unfinished sequence moves behind other pending work. For example,
+after `Enqueue("a; b")` and `Enqueue("c")`, three calls to `UpdateLimited(1)` execute
+`a`, `c`, then `b`. This lets independent work progress while preserving order within
+each sequence. Processors sharing a registry have separate queues, frames and budgets.
+Handlers that capture a processor for waiting or insertion must run on that processor.
 
 ## Test organization
 
@@ -265,21 +292,46 @@ The sample remains an executable consumer; it is not a replacement for unit test
 
 ## Frame waiting and external suspension
 
-Update(callback) is the only update method. WaitFrames(long count) can be called during or
-between updates and returns CommandResult. Positive N resumes on the Nth subsequent Update; zero is a no-op,
-negative values return InvalidArguments. Counting starts with the next Update.
-Frame counting belongs to processor updates, not rendering, simulation ticks or wall time.
+A handler or its completion callback can delay the remainder of its own sequence.
+Other sequences continue independently. For example, given `wait_frames` and `give` handlers
+where `wait_frames` calls `WaitFrames`, the following script delays only the first gift.
 
-Suspend(out CommandSuspension token) returns CommandResult and stops the queue on success. Resume(token) returns true
-only for that processor's active suspension; default, foreign, stale or duplicate tokens are
-ignored. Suspend can be requested during or outside Update. Resume never executes inline,
-and an immediate signal during a handler still defers continuation to the next Update.
-Only one wait can be active. Repeated Suspend or WaitFrames (including zero) returns
-ExecutionFailed and leaves the original wait unchanged. Failed Suspend outputs a default
-token. New waiting is allowed once the active wait completes or is resumed.
+```csharp
+processor.Enqueue("wait_frames 2; give medkit 1");
+processor.Enqueue("give shield 1");
+processor.Update(); // Requests the wait and gives the shield.
+processor.Update(); // One frame has elapsed.
+processor.Update(); // The medkit becomes eligible.
+```
 
-Both modes pause the whole queue while allowing Enqueue/Insert. The batch boundary is
-removed when pausing; callbacks, errors, ordering and late binding keep their usual behavior.
-Callback exceptions preserve pending waits. Application code checks readiness, observes
-external conditions and delivers signals on the processor's thread. Varcom owns no clocks,
-conditions, event subscriptions, Task or timers. Command names and handlers are application-owned.
+`WaitFrames(n)` counts subsequent processor updates. Zero leaves an unwaiting sequence
+unchanged. Negative values return `InvalidArguments`. Without a current sequence,
+a nonnegative wait or `Suspend(out token)` returns `ExecutionFailed`. A sequence already
+waiting for a frame or external signal rejects another wait, including zero. A failed
+suspension returns a default token. A wait with no remaining calls expires when the
+current call and callback finish.
+
+Keep one token per suspended continuation. The host delivers signals on the game thread.
+Tokens hold numeric identifiers and do not keep a processor alive.
+
+- `Resume(token)` makes the continuation eligible on the next update, even if called
+  immediately after `Suspend` inside the same handler.
+- `Cancel(token)` discards only that continuation. If the current sequence cancels
+  itself, its handler and callback finish before the processor discards the remaining
+  work, including later inserts from that call.
+- The first successful operation consumes the token. Both methods return `false` for
+  default, foreign, expired or previously consumed tokens.
+
+## Clearing and inspecting work
+
+`ClearPending()` discards all pending calls and waits on one processor, including resumed
+work awaiting the next frame. It invalidates outstanding tokens and retains registrations
+and buffer capacities. The executing call finishes. Work submitted after the clear
+follows normal insertion and enqueue rules. Skipped calls receive no completion callback.
+
+`GetQueueStats()` visits each live sequence once and returns a value snapshot without
+managed allocations. `PendingCommands` excludes the executing call and cancelled work.
+`PendingSequences` counts sequences with work left. `WaitingSequences` adds
+`SuspendedSequences` (external signals) and `DelayedSequences` (frame delays and
+successful resumes awaiting the next frame). New submissions deferred solely by the
+batch boundary count as pending without counting as waiting.
