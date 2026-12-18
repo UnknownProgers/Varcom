@@ -29,6 +29,8 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 	private static readonly T[] EnumValues = typeof(T).IsEnum ? (T[])Enum.GetValues(typeof(T)) : Array.Empty<T>();
 	private static readonly string[] EnumNames = typeof(T).IsEnum ? Enum.GetNames(typeof(T)) : Array.Empty<string>();
 
+	private static readonly bool IsFlags = typeof(T).IsEnum && typeof(T).IsDefined(typeof(FlagsAttribute), false);
+
 	internal override Type ValueType => typeof(T);
 
 	internal override CommandValue Default(object? value) => CommandValue.From(value is T typed ? typed : default);
@@ -83,7 +85,7 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 			value = d;
 			return true;
 		}
-		else if (typeof(T).IsEnum && Enum.TryParse<T>(text, true, out var e))
+		else if (typeof(T).IsEnum && (IsFlags || !text.Contains(',')) && Enum.TryParse<T>(text, true, out var e))
 		{
 			for (var index = 0; index < EnumValues.Length; index++)
 			{
@@ -91,9 +93,31 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 				value = CommandValue.FromEnum(e, EnumNames[index]);
 				return true;
 			}
+
+			if (IsFlags && IsFlagCombination(e))
+			{
+				value = CommandValue.FromEnum(e, default);
+				return true;
+			}
 		}
 
 		value = default;
 		return false;
+	}
+
+	private static bool IsFlagCombination(T value)
+	{
+		var bits = EnumBits<T>.To(value);
+		if (bits == 0) return false; // Explicit zero values already matched by name or number.
+
+		// Only combine declarations contained in the input. All = -1 must not authorize arbitrary bits.
+		ulong covered = 0;
+		foreach (var flag in EnumValues)
+		{
+			var mask = EnumBits<T>.To(flag);
+			if ((mask & bits) == mask) covered |= mask;
+		}
+
+		return covered == bits;
 	}
 }

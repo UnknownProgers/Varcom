@@ -144,7 +144,8 @@ if (position.IsSuccess)
 | --- | --- |
 | `int`, `float`, `double` | `42`, `0.5`, `-1.25` using invariant culture |
 | `bool` | `true`, `false`, `1`, `0` |
-| Enum | A defined value, such as `Hard` |
+| Enum | One declared name or value, such as `Hard` or `3` |
+| `[Flags]` enum | A combination of declared values, such as `Read,Write` or `3` |
 | `CmdString` | `medkit` or `"red key"` |
 
 Use `CmdString` for text parameters. It holds a view into the original input.

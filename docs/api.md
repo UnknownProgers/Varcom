@@ -137,7 +137,16 @@ Names use ASCII letters, digits, underscore or dot, begin with a letter, and may
 leading +/-. Lookup is ordinal case-insensitive. No automatic +/- generation is performed.
 
 Supported argument/variable values: CmdString, bool, int, float, double, enum. Boolean input is true/false (case-insensitive) or 1/0;
-non-finite floats and undefined enum values are rejected.
+non-finite floats are rejected.
+
+Ordinary enums accept one case-insensitive name or a declared numeric value.
+Only `[Flags]` enums accept comma-separated names such as `Read,Write`.
+Quote the argument if it contains spaces, as in `"Read, Write"`.
+A numeric combination must be the bitwise OR of declared values. For example,
+`Read = 1` and `Write = 2` allow `3`. Declaring `All = -1` alone does not permit
+arbitrary bits. Zero must be explicitly declared. Unnamed combinations format
+as numbers.
+
 Numeric parsing/formatting use invariant culture. Missing required, malformed and extra
 arguments fail the individual invocation during execution. Defaults apply only to explicitly optional parameters.
 Command construction does not happen while accepting text. Recheck binding activity after
