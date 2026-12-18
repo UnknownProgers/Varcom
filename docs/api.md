@@ -103,7 +103,11 @@ accepts the registry and ready-made instances, atomically registers them and nev
 Groups carry no lifetime enum: the application chooses their composition and activation.
 
 Dispose is idempotent and removes registrations in reverse order. It never disposes owners.
-Constructor failure rolls back previously registered members and owners. Queued calls retain
+Constructor failure rolls back previously registered members and owners.
+`RegistrationGroup` attempts every cleanup even if one throws. A single failure
+propagates unchanged. Multiple failures produce an `AggregateException` with
+the registration error first, if any, followed by cleanup errors in disposal order.
+Queued calls retain
 names/types resolved at execution, so a replacement module receives pending calls.
 The generated module stores only its disposable registration group and clears it on Dispose.
 

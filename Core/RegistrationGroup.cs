@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace Varcom;
 
@@ -22,11 +23,32 @@ public static class RegistrationGroup
 
 			return new Group(added);
 		}
-		catch
+		catch (Exception creationError)
 		{
-			for (var i = added.Count - 1; i >= 0; i--) added[i].Dispose();
+			DisposeAll(added, creationError);
 			throw;
 		}
+	}
+
+	private static void DisposeAll(List<IDisposable> items, Exception? creationError = null)
+	{
+		List<Exception>? failures = null;
+		for (var i = items.Count - 1; i >= 0; i--)
+		{
+			try
+			{
+				items[i].Dispose();
+			}
+			catch (Exception error)
+			{
+				(failures ??= new List<Exception>()).Add(error);
+			}
+		}
+
+		if (failures == null) return;
+		if (creationError != null) failures.Insert(0, creationError);
+		if (failures.Count == 1) ExceptionDispatchInfo.Capture(failures[0]).Throw();
+		throw new AggregateException(failures);
 	}
 
 	private sealed class Group(List<IDisposable> registrations) : IDisposable
@@ -38,7 +60,7 @@ public static class RegistrationGroup
 			var items = _registrations;
 			_registrations = null;
 			if (items == null) return;
-			for (var i = items.Count - 1; i >= 0; i--) items[i].Dispose();
+			DisposeAll(items);
 		}
 	}
 }
