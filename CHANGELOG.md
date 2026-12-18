@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.1-alpha.1 — 2026-12-18
+
+### Compatibility
+
+- The generator now reports `VARCOM001` for parameter names that differ only
+  by case and for duplicate command or variable names within a module.
+  Independent modules can still reuse names.
+- Ordinary enums now reject comma-separated names in text input. Use a single
+  declared name or numeric value. `[Flags]` enums accept combinations of declared
+  values by name or number. Zero must be explicitly declared.
+
+### Fixes
+
+- Changing `ValueType` on a copy of a `CommandParameter` now selects the correct
+  parser for explicit arguments and default values.
+- `RegistrationGroup` attempts every cleanup during disposal and rollback.
+  A single exception propagates unchanged. Multiple failures produce an
+  `AggregateException` with the original registration error first, if present.
+
+### Documentation and verification
+
+- Document and test that `WaitFrames` after an immediate `Resume` counts from
+  the current frame. The continuation runs no earlier than the next update.
+- Verify benchmark scenarios in CI before packaging.
+
 ## 0.7.0-alpha.1 — 2026-12-18
 
 ### Queue control
