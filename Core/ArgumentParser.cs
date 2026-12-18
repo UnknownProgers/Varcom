@@ -27,7 +27,11 @@ internal sealed class ArgumentParser
 		{
 			// Registration guarantees that all required parameters come first.
 			if (!parameters[i].IsOptional) _requiredCount++;
-			_parsers[i] = parameters[i].Parser ?? ValueParser.Create(parameters[i].ValueType);
+			// A record copy can change ValueType while retaining the generated parser.
+			var parser = parameters[i].Parser;
+			_parsers[i] = parser != null && parser.ValueType == parameters[i].ValueType
+				? parser
+				: ValueParser.Create(parameters[i].ValueType);
 			_defaults[i] = _parsers[i].Default(parameters[i].DefaultValue);
 			_missingErrors[i] = new(CommandErrorCode.InvalidArguments, $"Missing argument '{parameters[i].Name}'.", parameters[i].Name);
 			_invalidErrors[i] = new(CommandErrorCode.InvalidArguments,

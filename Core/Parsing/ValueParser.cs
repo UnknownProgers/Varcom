@@ -9,6 +9,7 @@ namespace Varcom.Parsing;
 
 internal abstract class ValueParser
 {
+	internal abstract Type ValueType { get; }
 	internal abstract bool TryParse(CmdString token, ArgumentBuffer buffer, out CommandValue value);
 	internal abstract CommandValue Default(object? value);
 
@@ -27,6 +28,8 @@ internal sealed class ValueParser<T> : ValueParser where T : struct
 {
 	private static readonly T[] EnumValues = typeof(T).IsEnum ? (T[])Enum.GetValues(typeof(T)) : Array.Empty<T>();
 	private static readonly string[] EnumNames = typeof(T).IsEnum ? Enum.GetNames(typeof(T)) : Array.Empty<string>();
+
+	internal override Type ValueType => typeof(T);
 
 	internal override CommandValue Default(object? value) => CommandValue.From(value is T typed ? typed : default);
 

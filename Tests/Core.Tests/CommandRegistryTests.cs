@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Varcom.Contracts;
+using Varcom.Generated.Assembly_Core_Tests;
 using Xunit;
 using static Varcom.Tests.TestCommands;
 
@@ -8,6 +9,29 @@ namespace Varcom.Tests;
 
 public sealed class CommandRegistryTests
 {
+	[Fact]
+	public void CopiedGeneratedParameterUsesItsNewTypeForParsingAndDefaults()
+	{
+		var registry = new CommandRegistry();
+		var handler = new GeneratedHandler();
+		using var original = registry.Register(handler);
+		var mode = Assert.Single(registry.GetEntries()).Info.Parameters[2];
+		var count = mode with { ValueType = typeof(int), DefaultValue = 42 };
+		var values = new List<int>();
+		using var copy = registry.RegisterMethod(new("count", "", new[] { count }), args =>
+		{
+			values.Add(args.Get<int>(0));
+			return CommandResult.Ok();
+		});
+
+		var processor = new CommandProcessor(registry);
+		processor.Enqueue("count 17; count; generated text 1 Negative");
+		processor.Update(result => Assert.True(result.IsSuccess, result.Error.Message));
+
+		Assert.Equal(new[] { 17, 42 }, values);
+		Assert.Equal(GeneratedMode.Negative, handler.Mode);
+	}
+
 	[Fact]
 	public void MetadataSnapshotsAreCachedUntilRegistrationChanges()
 	{
