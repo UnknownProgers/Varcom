@@ -263,8 +263,11 @@ current call and callback finish.
 Keep one token per suspended continuation. The host delivers signals on the game thread.
 Tokens hold numeric identifiers and do not keep a processor alive.
 
-- `Resume(token)` makes the continuation eligible on the next update, even if called
-  immediately after `Suspend` inside the same handler.
+- `Resume(token)` ends the external wait. The continuation can run no earlier
+  than the next update. If the same handler calls `Suspend`, immediately calls
+  `Resume` and then calls `WaitFrames(n)`, the delay starts on the current frame.
+  Starting on frame 1, delays of 0 and 1 allow execution on frame 2.
+  A delay of 3 allows execution on frame 4.
 - `Cancel(token)` discards only that continuation. If the current sequence cancels
   itself, its handler and callback finish before the processor discards the remaining
   work, including later inserts from that call.

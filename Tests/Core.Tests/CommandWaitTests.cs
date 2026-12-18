@@ -459,6 +459,37 @@ public sealed class CommandWaitTests
 		Assert.Equal(new[] { 1, 2 }, fixture.Seen);
 	}
 
+	[Theory]
+	[InlineData(0, 2)]
+	[InlineData(1, 2)]
+	[InlineData(3, 4)]
+	public void WaitAfterImmediateResumeCountsFromTheCurrentFrame(int delay, int expectedFrame)
+	{
+		using var fixture = new Fixture();
+		var processor = fixture.Processor;
+		using var binding = fixture.Registry.RegisterMethod(new("pause", "", []), _ =>
+		{
+			var result = processor.Suspend(out var token);
+			if (!result.IsSuccess) return result;
+			if (!processor.Resume(token)) return CommandResult.Fail("Immediate resume failed.");
+			return processor.WaitFrames(delay);
+		});
+
+		processor.Enqueue("pause; add 2");
+		processor.Enqueue("add 1");
+		processor.Update(result => Assert.True(result.IsSuccess, result.Error.Message));
+		Assert.Equal(new[] { 1 }, fixture.Seen);
+
+		for (var frame = 2; frame < expectedFrame; frame++)
+		{
+			processor.Update();
+			Assert.Equal(new[] { 1 }, fixture.Seen);
+		}
+
+		processor.Update();
+		Assert.Equal(new[] { 1, 2 }, fixture.Seen);
+	}
+
 	[Fact]
 	public void WaitOneResumesOnNextUpdate()
 	{
