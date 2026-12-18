@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Varcom.Contracts;
@@ -186,6 +187,73 @@ public sealed class CommandModuleGeneratorTests
 		Assert.True(output.Emit(emitted).Success);
 	}
 
+	[Fact]
+	public void ImportedModuleExecutesAndUnregistersCommandsFromAnotherAssembly()
+	{
+		const string feature = """
+			using Varcom;
+			using Varcom.Contracts;
+			namespace Gameplay;
+
+			[Cmd("move")] public readonly record struct Move(int Steps) : ICommand;
+
+			[CmdHandler(typeof(Move))]
+			public sealed class Player : ICommandHandler<Move>
+			{
+				[Var("speed")] public int Speed { get; set; } = 1;
+				public int Position { get; private set; }
+
+				public CommandResult Handle(in Move command)
+				{
+					Position += command.Steps * Speed;
+					return CommandResult.Ok();
+				}
+			}
+
+			[CmdModule] public partial class GameplayCommands { }
+			""";
+		const string consumer = """
+			using Varcom;
+			using Gameplay;
+
+			[CmdModule(typeof(Player))] public partial class GameCommands { }
+
+			public static class Game
+			{
+				public static int Run(CommandRegistry registry)
+				{
+					var player = new Player();
+					using var module = new GameCommands(registry, player);
+					var processor = new CommandProcessor(registry);
+					processor.Enqueue("speed 12; move 3");
+					processor.Enqueue(new Move(2));
+					processor.Update();
+					return player.Position;
+				}
+			}
+			""";
+
+		var suffix = Guid.NewGuid().ToString("N");
+		var context = new AssemblyLoadContext("Game_" + suffix, isCollectible: true);
+		try
+		{
+			using var library = EmitGenerated(Create(feature, "Gameplay_" + suffix));
+			var reference = MetadataReference.CreateFromImage(library.ToArray());
+			context.LoadFromStream(library);
+			using var app = EmitGenerated(Create(consumer, "Game_" + suffix).AddReferences(reference));
+			var game = context.LoadFromStream(app).GetType("Game", throwOnError: true)!;
+			var run = game.GetMethod("Run")!.CreateDelegate<Func<CommandRegistry, int>>();
+			var registry = new CommandRegistry();
+			Assert.Equal(60, run(registry));
+			Assert.Empty(registry.GetEntries());
+			Assert.Equal(60, run(registry));
+		}
+		finally
+		{
+			context.Unload();
+		}
+	}
+
 	private static CSharpCompilation Create(string source, string name = "ModuleConsumer") => CSharpCompilation.Create(name,
 		new[] { CSharpSyntaxTree.ParseText(source) }, References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
@@ -199,12 +267,19 @@ public sealed class CommandModuleGeneratorTests
 
 	private static Assembly Load(string source)
 	{
-		var (output, diagnostics) = Generate(Create(source, "ModuleConsumer_" + Guid.NewGuid().ToString("N")));
+		using var stream = EmitGenerated(Create(source, "ModuleConsumer_" + Guid.NewGuid().ToString("N")));
+		return Assembly.Load(stream.ToArray());
+	}
+
+	private static MemoryStream EmitGenerated(CSharpCompilation input)
+	{
+		var (output, diagnostics) = Generate(input);
 		AssertNoErrors(output, diagnostics);
-		using var stream = new MemoryStream();
+		var stream = new MemoryStream();
 		var result = output.Emit(stream);
 		Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-		return Assembly.Load(stream.ToArray());
+		stream.Position = 0;
+		return stream;
 	}
 
 	private static void AssertNoErrors(CSharpCompilation output, ImmutableArray<Diagnostic> diagnostics)
