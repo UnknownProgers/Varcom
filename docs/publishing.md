@@ -11,6 +11,19 @@ dotnet pack Core/Core.csproj -c Release -o artifacts/packages
 
 This creates Varcom.<version>.nupkg and matching .snupkg symbols.
 
+## Verify the package
+
+Run the packaged README quick start with Bash, unzip and the .NET 8 SDK.
+
+```sh
+version="$(dotnet msbuild Core/Core.csproj -getProperty:PackageVersion)"
+bash Tests/package-smoke.sh "artifacts/packages/Varcom.$version.nupkg"
+```
+
+The test creates a temporary console project with a clean NuGet cache and a local
+feed containing only the selected package. It builds with warnings as errors and
+checks the final player position. Update the expected position if the example changes.
+
 ## One-time setup
 
 1. Confirm your nuget.org account may publish the Varcom package ID.
