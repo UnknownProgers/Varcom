@@ -21,7 +21,7 @@ and retain their grown capacity for the lifetime of the processor.
 
 Keep the per-type capacity small when most types are used rarely. For frequent
 bursts of a single type, set it to the expected batch size to avoid repeated growth
-during warmup. To restore the previous sizing behavior, pass the same value twice.
+during warmup. For example, reserve 128 slots for each command type on first use.
 
 ```csharp
 var processor = new CommandProcessor(registry, initialCapacity: 128, initialTypedCapacity: 128);
@@ -35,13 +35,4 @@ Setup, first-use caches, buffer growth, creating input strings or public tokeniz
 results, explicit string formatting and exceptions are outside the guarantee.
 Warm up with test handlers if executing real commands would change game state.
 
-The nonparallel allocation tests use `GC.GetAllocatedBytesForCurrentThread()` and
-require an exact zero-byte difference across each measured loop. This measures
-managed allocations on that thread, independently of retained pool memory and timing.
-
-```sh
-dotnet test Tests/Core.Tests/Core.Tests.csproj -c Release --filter Category=Allocations
-DOTNET_PROCESSOR_COUNT=1 dotnet test Tests/Core.Tests/Core.Tests.csproj -c Release --filter Category=Allocations
-```
-
-The second command uses POSIX shell syntax to change the CPU count visible to .NET.
+See the [benchmark guide](../Tests/Benchmarks/README.md) to measure allocations and execution time.

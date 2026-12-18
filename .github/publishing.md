@@ -42,14 +42,15 @@ to master and on pull requests, making them available as workflow artifacts.
 After committing and pushing a release candidate, create and push a matching version tag:
 
 ```sh
-git tag v0.5.0-alpha.1
-git push origin v0.5.0-alpha.1
+version="$(dotnet msbuild Core/Core.csproj -getProperty:PackageVersion)"
+git tag "v$version"
+git push origin "v$version"
 ```
 
 A v* tag must exactly match the project version. The workflow tests and packs the tagged
 commit, publishes the same packages to NuGet, and creates a GitHub Release with .nupkg and
 .snupkg attachments. Versions containing a hyphen create a GitHub prerelease. Reruns skip
-existing NuGet versions and update GitHub Release attachments, matching the Injectra workflow.
+existing NuGet versions and update GitHub Release attachments.
 
 Ordinary branch pushes and pull requests never publish. No tag or remote release is created
 by the local preparation itself.

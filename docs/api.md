@@ -1,25 +1,26 @@
 # Varcom API and execution rules
 
-This guide describes the runtime and generated bindings in this checkout.
+[Quick start](../README.md#quick-start) · [Registration](#registration-modules) ·
+[Text input](#text-input) · [Execution](#execution-and-lifetime) ·
+[Frame budgets](#update-budgets) · [Waiting](#frame-waiting-and-external-suspension) ·
+[Cancellation and queue stats](#clearing-and-inspecting-work) · [Allocations](allocations.md)
+
 See the [sample](../Samples/Sample/Program.cs) for a single processor and the
 [queue example](../Samples/Sample/QueueSample.cs) for independent processors sharing a registry.
 
-## Ownership is not invocation context
+## Command owners
 
-The owner is the existing object whose method/property is exposed. `registry.Register(owner)`
-generates delegates to that exact instance. Its state and dependencies remain its own.
-An explicit handler is also an existing instance, accepting only a typed command and
-returning CommandResult. If it needs output, a logger, permissions or game services,
-the application passes them through its constructor. No service locator is introduced.
+Register the instances that hold your game state. Varcom calls methods and property
+accessors on those instances. Pass dependencies such as a logger or game service
+to the handler's constructor. Your application controls their lifetime.
 
 ## Contracts
 
-Public contracts live in `Core/Contracts`, one top-level type per file, under
-`Varcom.Contracts`. Attributes remain in `Varcom`. Internal definitions, parsing and storage
-use `Varcom.Bindings`, `Varcom.Parsing` and `Varcom.Processing`.
+Import `Varcom` for attributes, the registry and processor, and
+`Varcom.Contracts` for commands, handlers and results.
 
 - ICommand: marker for typed data; no priority or execution method.
-- ICommandHandler<T>.Handle(in T): returns success with an optional result value or failure.
+- `ICommandHandler<T>.Handle(in T)`: returns success with an optional result value or failure.
 - Cmd/Var/CmdHandler: declarations consumed at build time, not a reflection scan.
 - CommandRegistry: concrete runtime registry, direct registration and read-only discovery.
 - `CommandProcessor` executes independently waiting sequences on the host thread.
@@ -32,7 +33,7 @@ use `Varcom.Bindings`, `Varcom.Parsing` and `Varcom.Processing`.
 
 - CommandResult: a readonly record struct with IsSuccess, Error and Value; no inheritance.
   Ok() and Fail create value results without a heap allocation for an existing message.
-  Error.Code is None for success; Error is no longer a nullable reference.
+  Error.Code is None for success; Error is a value type.
   Enqueue success means queued; execution success means the handler finished successfully.
   ReadVariable returns the same result with the raw value. Read-only/type metadata is
   already available in VariableInfo; it is not duplicated in the result.
@@ -78,12 +79,8 @@ local command structs (including those without handlers), command methods, varia
 referenced command structs used by local handlers. Referenced module owners do not import
 their assembly's metadata; invoke each assembly's generated extension explicitly.
 
-Generated registration code checks ContainsMetadata before constructing an entry. Identity
-uses the runtime Type plus a generated numeric member index (zero for command structs), preserving overloads
-and distinct declarations with the same console name, without storing string IDs. It deduplicates shared command
-structs. ContainsMetadata/AddMetadata are generated-code support APIs hidden from IntelliSense.
-Metadata and parameter collections are immutable snapshots, owned by the registry/caller,
-not static state. Repeated generation skips existing entries and preserves cached snapshots.
+Repeated calls to `GenerateMetadata()` skip declarations already loaded.
+The returned lists are immutable snapshots. Request a new snapshot after changes.
 
 IsAvailable(string) checks active registration by case-insensitive name. Generating metadata
 does not activate commands; creating/disposing modules does not change metadata. Active-entry
@@ -114,12 +111,7 @@ duplicate member types and unavailable registrations produce VARCOM001. Automati
 is confined to the current compilation. Explicit external owner types are supported through
 their assembly's public generated Register overload, with no runtime reflection.
 
-Module construction/disposal allocates during initialization as registration already does;
-it does not add work or allocations to Enqueue/Update. DI adapters and lifecycle activation
-remain application responsibilities. No processor interface, module interface, resolver
-callback, engine dependency or container dependency is introduced.
-
-## Text boundary
+## Text input
 
 Both string overloads accept invocations separated by physical newlines and semicolons outside quotes.
 Tokenization and statement boundaries are handled internally in a single scan. There is
@@ -139,8 +131,7 @@ Names use ASCII letters, digits, underscore or dot, begin with a letter, and may
 leading +/-. Lookup is ordinal case-insensitive. No automatic +/- generation is performed.
 
 Supported argument/variable values: CmdString, bool, int, float, double, enum. Boolean input is true/false (case-insensitive) or 1/0;
-non-finite floats and
-undefined enum values are rejected.
+non-finite floats and undefined enum values are rejected.
 Numeric parsing/formatting use invariant culture. Missing required, malformed and extra
 arguments fail the individual invocation during execution. Defaults apply only to explicitly optional parameters.
 Command construction does not happen while accepting text. Recheck binding activity after
@@ -166,7 +157,7 @@ same processor throws `InvalidOperationException`. If this escapes a handler, th
 reports it as an execution exception.
 
 Variable reads via text are queued and observe preceding writes. Both queued and immediate reads return
-a typed CommandValue. Use Get<T> for data or TryFormat for invariant text in caller-owned
+a typed CommandValue. Use `Get<T>()` for data or TryFormat for invariant text in caller-owned
 space; ToString explicitly materializes a string. ReadVariable is immediate and does not
 construct a command.
 
@@ -185,36 +176,7 @@ back game side effects if an invocation throws. Services and their disposal belo
 `default(CommandResult)` is an empty success. The host can display a returned value or
 record the error. The processor keeps no result history.
 
-## Verification
-
-Runtime checks cover deferred execution, strict arguments/defaults, FIFO batches, continued
-processing after failure, disposal/replacement, variable reads/writes/read-only protection,
-atomic registration rollback, business failures, reentrancy, metadata snapshots and escaping.
-Generator xUnit theories compile actual attributed sources and verify diagnostics for invalid forms.
-A separate executable sample exercises generated bindings, not hand-written equivalents.
-
-The [benchmark guide](../Tests/Benchmarks/README.md) covers setup validation,
-allocation measurements and timing runs.
-
-## Allocation scope
-
-Queued entries are structs inside an array-backed linked queue, not individual heap objects. Successful Enqueue
-and handler results are structs. Empty Update and result dispatch do not allocate arrays
-or wrappers. Each processor lazily owns a Queue<T> per concrete typed command. Global
-pending entries reference that queue without boxing the command. The shared registry holds
-handlers but never owns payload queues, so processors remain independent.
-
-Release checks on x64 .NET 8 measure zero allocated bytes for warmed typed and text calls,
-including escaped text, enums, numeric results, variable reads/writes, expected parse errors,
-metadata reads and a cached result callback formatting into Span<char>. Handlers, callbacks
-and callers remain responsible for their own allocations.
-
-The processor uses `initialCapacity` (default 128) for shared execution and text staging.
-The three-argument constructor also accepts `initialTypedCapacity` for each concrete
-command type. The original constructor uses four slots per type. Both capacities must
-be nonnegative. First use of a typed queue, runtime cache initialization, registration and capacity
-growth allocate. Numeric/name decoding uses processor-owned scratch space, initially 128
-characters, growing for larger decoded tokens. Text values never refer to this scratch space.
+## Text and result values
 
 CmdString retains the immutable submitted string and token boundaries. Enumeration,
 Equals and TryCopyTo decode without allocating. ToString is explicit materialization.
@@ -226,39 +188,19 @@ expected diagnostics use static or registration-time strings. Messages identify 
 parameter and expected type without interpolating the received value on each rejection.
 Dynamic user messages and exceptions can allocate. Varcom stores no result histories.
 
-A typed call with no current registration still dequeues its data and reports Unavailable; this keeps the
-remaining payloads aligned after re-registration. Typed queues contain no handler references;
-registration disposal clears handler/delegate references in the binding.
-
-## Tokenized invocations and execution
+## Prepared calls
 
 CommandTokenizer exposes independent lexical parsing without a registry. TryRead returns
 immutable CommandInvocation values with CmdString name/argument tokens, or a syntax error
 with recovery at the next physical line. Optional separateLines: false preserves the original
 newline-as-whitespace grammar. It allocates persistent token arrays for public invocations.
 
-String overloads delegate to CommandTextPreparer, which owns reusable tokenization/staging
-storage and a lazy, processor-local pool of token arrays. Arrays are grouped by power-of-two
-capacity and retained up to the peak concurrent demand for each size. PreparedTextCommands is a synchronous
-lease that returns only rentals not transferred to the queue. Accepted calls return their
-arrays cleared after execution, cancellation or queue clearing. The processor has no scanner, token staging or rental logic. Syntax failure rejects the
-whole submission and releases staged tokens. Unknown names and invalid argument values are
-accepted, then fail individually during Update. The processor parses arguments into
-a reusable value buffer during validation. `CommandArguments.Get<T>()` reads a parsed
-value or a registered default. Used slots are cleared even on failure.
-
-Insert and Enqueue both accept one CommandInvocation or ReadOnlySpan<CommandInvocation>.
+Insert and Enqueue both accept one CommandInvocation or `ReadOnlySpan<CommandInvocation>`.
 The span is consumed synchronously; immutable calls can be reused. Default calls are queued
 and report InvalidSyntax during execution, without stopping subsequent calls. Insert(string) remains an atomic-syntax
 convenience overload. Both string overloads use physical newline separators and reject empty text.
 For recoverable script syntax errors, hosts use CommandTokenizer and insert valid calls
 one by one, reporting syntax failures themselves. Varcom has no special exec name or loader.
-
-One execution queue holds text tokens or references to processor-owned typed payload queues.
-Neither alternative retains a registration. Execution resolves text by name and typed data by
-command type, validates text arguments against that current binding, then executes it. A
-replacement receives pending calls; a constructor that disposes the already-resolved binding
-still cannot redirect its in-flight invocation to another handler.
 
 ## Update budgets
 
@@ -281,14 +223,6 @@ after `Enqueue("a; b")` and `Enqueue("c")`, three calls to `UpdateLimited(1)` ex
 `a`, `c`, then `b`. This lets independent work progress while preserving order within
 each sequence. Processors sharing a registry have separate queues, frames and budgets.
 Handlers that capture a processor for waiting or insertion must run on that processor.
-
-## Test organization
-
-Core.Tests and Generator.Tests are xUnit projects, run using dotnet test or an IDE test
-runner. Each Core behavior group has its own test class; invalid input cases are theories.
-Assertions report expected values, sequences and exception types. Allocation checks are
-isolated in a collection with DisableParallelization and perform assertions after measurement.
-The sample remains an executable consumer; it is not a replacement for unit tests.
 
 ## Frame waiting and external suspension
 

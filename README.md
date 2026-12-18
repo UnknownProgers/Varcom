@@ -21,7 +21,7 @@ Send command structs from game code or type the same commands in a console.
 Varcom generates the registration code for commands, handlers and variables.
 You decide when queued commands run by calling `Update()` on the game thread.
 
-[API guide](https://github.com/UnknownProgers/Varcom/blob/master/docs/stage-1-api.md) ·
+[API guide](https://github.com/UnknownProgers/Varcom/blob/master/docs/api.md) ·
 [Samples](https://github.com/UnknownProgers/Varcom/tree/master/Samples/Sample) ·
 [Zero-allocation contract](https://github.com/UnknownProgers/Varcom/blob/master/docs/allocations.md) ·
 [Benchmarks](https://github.com/UnknownProgers/Varcom/blob/master/Tests/Benchmarks/README.md) ·
