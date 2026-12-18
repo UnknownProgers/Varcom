@@ -16,6 +16,30 @@ public sealed class CommandGeneratorTests
 		.Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
 	[Theory]
+	[InlineData("public class Player { [Cmd(\"move\")] public void Move(int x, int y, int X) { } }")]
+	[InlineData("[Cmd(\"move\")] public readonly record struct Move(int x, int y, int X) : ICommand;")]
+	[InlineData("[Cmd(\"move\")] public readonly record struct Move(int x, int y, int X) : ICommand;" +
+	            "[CmdHandler(typeof(Move))] public class Player : ICommandHandler<Move> {" +
+	            "public CommandResult Handle(in Move command) => CommandResult.Ok(); }")]
+	public void ParameterNamesMustBeUniqueIgnoringCase(string declaration)
+	{
+		var compilation = CreateCompilation("using Varcom; using Varcom.Contracts; " + declaration);
+		Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new CommandGenerator().AsSourceGenerator());
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+
+		var error = Assert.Single(diagnostics);
+		Assert.Equal("VARCOM001", error.Id);
+		Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+		Assert.Same(compilation.SyntaxTrees.First(), error.Location.SourceTree);
+		Assert.Equal("X", error.Location.SourceTree!.GetText().ToString(error.Location.SourceSpan));
+		Assert.Contains("'x'", error.GetMessage());
+		Assert.Contains("'X'", error.GetMessage());
+		foreach (var tree in output.SyntaxTrees.Except(compilation.SyntaxTrees))
+			Assert.DoesNotContain("\"move\"", tree.ToString());
+	}
+
+	[Theory]
 	[MemberData(nameof(Declarations))]
 	public void Generate_ValidatesDeclaration(string scenario, string source, bool invalid)
 	{

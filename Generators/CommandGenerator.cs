@@ -300,6 +300,24 @@ public sealed class CommandGenerator : IIncrementalGenerator
 			return false;
 		}
 
+		if (parameters.Length < 2) return true;
+
+		var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var parameter in parameters)
+		{
+			if (names.TryGetValue(parameter.Name, out var previous))
+			{
+				var error = Error(parameter,
+					$"Parameter '{parameter.Name}' conflicts with '{previous}'. Command parameter names must be unique ignoring case.");
+				// A command constructor is checked for both metadata and handler registration.
+				if (!diagnostics.Any(d => d.Location.Equals(error.Location) && d.GetMessage() == error.GetMessage()))
+					diagnostics.Add(error);
+				return false;
+			}
+
+			names.Add(parameter.Name, parameter.Name);
+		}
+
 		return true;
 	}
 
